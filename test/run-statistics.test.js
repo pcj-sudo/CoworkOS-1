@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readRunStatistics, runTiming } from "../dist/src/runtime/run-statistics.js";
-import { formatRunDuration, renderRunOverview, runElapsed } from "../web/assets/run-overview.js";
+import {
+  formatRunDuration,
+  renderRunOverview,
+  runElapsed,
+  withAgentBackends
+} from "../web/assets/run-overview.js";
 
 const time = (seconds) => new Date(Date.UTC(2026, 8, 8, 0, 0, seconds)).toISOString();
 const response = (
@@ -56,6 +61,40 @@ async function fixture(t, queue = [{ stepId: "call-1", agentId: "subagent_1", st
       readRunStatistics({ workspaceRoot: root, task, active: false, nowMs: Date.parse(time(60)), ...extra })
   };
 }
+
+test("usage retains native backend identity in current and historical rows without inventing token counts", async (t) => {
+  const f = await fixture(t, [
+    {
+      stepId: "call-hermes",
+      agentId: "subagent_1",
+      payload: { backendId: "hermes", backendName: "Hermes Agent" }
+    }
+  ]);
+  const result = await f.read();
+  const native = result.agents.find((a) => a.agentId === "subagent_1");
+  assert.equal(native.backendId, "hermes");
+  assert.equal(native.backendName, "Hermes Agent");
+  assert.equal(native.usage.totalTokens, null);
+  const html = renderRunOverview(result);
+  assert.match(html, /agent-type-mark" aria-hidden="true">H<\/span>/);
+  assert.match(html, /agent-backend-type">Hermes<\/small>/);
+  const next = join(f.root, "task/runs/next");
+  await mkdir(next);
+  await writeFile(join(next, "run.json"), JSON.stringify({ createdAt: time(40) }));
+  const history = await f.read({ task: { ...task, activeRunId: "next" } });
+  assert.equal(history.agents.find((a) => a.agentId === "subagent_1").backendId, "hermes");
+  assert.equal(history.agents.find((a) => a.agentId === "subagent_1").current, false);
+  assert.match(renderRunOverview(history), /Hermes<\/small><small>历史/);
+  const legacy = {
+    ...result,
+    agents: result.agents.map(({ backendId: _id, backendName: _name, ...a }) => a)
+  };
+  const enriched = withAgentBackends(legacy, [{ agentId: "subagent_1", backendId: "hermes" }]);
+  assert.match(renderRunOverview(enriched), /Hermes<\/small>/);
+  assert.equal(enriched.agents[1].usage, legacy.agents[1].usage);
+  assert.equal(legacy.agents[1].backendId, undefined);
+  assert.match(renderRunOverview(legacy), /agent-backend-type">Pi<\/small>/);
+});
 
 test("conversation usage counts Main and Subagent responses once across every run, including failed/cancelled attempts", async (t) => {
   const f = await fixture(t, [

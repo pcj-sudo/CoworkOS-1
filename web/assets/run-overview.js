@@ -1,5 +1,24 @@
 import { ui } from "./ui/language.js";
 import { agentName } from "./agent-room.js";
+import { agentBackend, agentBackendIcon } from "./agent-backend.js";
+
+/** Older running hosts lack type metadata on statistics; use the same Task's
+ * durable member snapshot until those hosts restart. Keep usage untouched. */
+export function withAgentBackends(statistics, members = []) {
+  if (!statistics) return statistics;
+  const byAgent = new Map(members.map((member) => [member.agentId, member]));
+  return {
+    ...statistics,
+    agents: (statistics.agents || []).map((agent) => {
+      const member = byAgent.get(agent.agentId);
+      return {
+        ...agent,
+        backendId: agent.backendId ?? member?.backendId,
+        backendName: agent.backendName ?? member?.backendName
+      };
+    })
+  };
+}
 
 const esc = (value) =>
   String(value ?? "").replace(
@@ -44,7 +63,8 @@ function cacheLabel(usage, field) {
 function agentUsageRow(agent) {
   const current = agent.current !== false;
   const tag = current ? "button" : "div";
-  return `<${tag} ${current ? ui`type="button" data-usage-agent="${esc(agent.callId || agent.agentId)}" title="查看 ${esc(agentName(agent))} 当前轮次的执行轨迹"` : ui('title="历史轮次的累计用量"')} class="run-agent-row${current ? "" : " historical"}"><span>${agent.agentId === "main" ? '<img src="/assets/atria-symbol.png" alt="" />' : '<svg class="ui-icon"><use href="#i-team"/></svg>'}<strong>${esc(agentName(agent))}</strong>${current ? "" : ui("<small>历史</small>")}</span><span title="${agent.usage.totalTokens == null ? ui("累计 Token") : `${number(agent.usage.totalTokens)} Token`}">${tokenLabel(agent.usage)}${current ? "<small>↗</small>" : ""}</span></${tag}>`;
+  const backend = agentBackend(agent);
+  return `<${tag} ${current ? ui`type="button" data-usage-agent="${esc(agent.callId || agent.agentId)}" title="查看 ${esc(agentName(agent))} 当前轮次的执行轨迹"` : ui('title="历史轮次的累计用量"')} class="run-agent-row${current ? "" : " historical"}"><span>${agentBackendIcon(agent)}<strong>${esc(agentName(agent))}</strong>${backend.id === "coworkos" ? "" : `<small class="agent-backend-type">${esc(backend.name)}</small>`}${current ? "" : ui("<small>历史</small>")}</span><span title="${agent.usage.totalTokens == null ? ui("累计 Token") : `${number(agent.usage.totalTokens)} Token`}">${tokenLabel(agent.usage)}${current ? "<small>↗</small>" : ""}</span></${tag}>`;
 }
 
 export function renderRunOverview(statistics, now = Date.now()) {

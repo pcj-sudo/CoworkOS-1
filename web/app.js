@@ -46,7 +46,12 @@ import {
   agentObservationSummary
 } from "./assets/agent-backend.js";
 import { createAgentGalaxy } from "./assets/agent-galaxy.js";
-import { renderRunOverview, runElapsed, formatRunDuration } from "./assets/run-overview.js";
+import {
+  renderRunOverview,
+  runElapsed,
+  formatRunDuration,
+  withAgentBackends
+} from "./assets/run-overview.js";
 import { createHumanQuestions } from "./assets/human-questions.js";
 import { installComputerUse } from "./assets/controllers/computer-use.js";
 import { formatArtifactSize, artifactParentPath, invalidateArtifactCache } from "./assets/artifacts.js";
@@ -1006,7 +1011,8 @@ function paintTrajectory(result) {
 }
 
 function renderRightPanel() {
-  const { artifacts = [], statistics } = state.detail || {};
+  const { artifacts = [] } = state.detail || {};
+  const statistics = withAgentBackends(state.detail?.statistics, galaxyMembers(state.detail || {}));
   $("#workspace-view").classList.toggle("is-empty-task", !state.selected);
   $("#workspace-artifact-count").textContent =
     state.detail?.applications?.deliverables?.length ?? artifacts.length;

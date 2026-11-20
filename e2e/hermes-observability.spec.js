@@ -74,12 +74,17 @@ test("Hermes team type and live native tools survive result delivery and page re
     await page.locator("#composer-input").press("Enter");
     await expect.poll(() => started).toBe(true);
     await page.getByRole("button", { name: "切换任务面板", exact: true }).click();
+    await page.locator("[data-usage-breakdown] > summary").click();
+    const usage = page.locator(".run-agent-row").filter({ hasText: "Hermes" });
+    await expect(usage).toHaveCount(1);
+    await expect(usage.locator(".agent-type-mark")).toHaveText("H");
+    await usage.screenshot({ path: test.info().outputPath("hermes-usage-row.png") });
     const chip = page.locator(".member-chip").filter({ hasText: "Hermes" });
     await expect(chip).toHaveCount(1);
     await expect(chip.locator(".agent-backend-icon")).toHaveText("H");
     await expect(page.locator(".galaxy-star-satellite .star-backend")).toHaveText("HHermes");
     await expect(page.locator(".galaxy-star-satellite .star-backend")).toHaveCSS("color", "rgb(89, 97, 109)");
-    await chip.click();
+    await usage.click();
     await expect(page.locator("#trace-identity .trace-title small")).toHaveText("Hermes");
     await expect(page.locator("#agent-trajectory")).toContainText("读取文件");
     await expect(page.locator("#agent-trajectory")).toContainText("/demo/company-rules.md");
@@ -92,8 +97,25 @@ test("Hermes team type and live native tools survive result delivery and page re
     await expect(page.locator("#agent-trajectory")).toContainText("原生智能体结果");
     await expect(page.locator("#agent-trajectory")).toContainText("Hermes 文件核对完成");
     await expect(reference).toHaveAttribute("open", "");
+    // An already-running desktop can serve the older statistics shape until
+    // restart. Its same-Task progress still supplies native member identity.
+    await page.route("**/api/tasks/*", async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const response = await route.fetch();
+      const detail = await response.json();
+      if (detail.statistics) {
+        detail.statistics.agents = detail.statistics.agents.map(
+          ({ backendId: _id, backendName: _name, ...agent }) => agent
+        );
+      }
+      await route.fulfill({ response, json: detail });
+    });
     await page.reload();
     await page.getByRole("button", { name: "切换任务面板", exact: true }).click();
+    await page.locator("[data-usage-breakdown] > summary").click();
+    await expect(
+      page.locator(".run-agent-row").filter({ hasText: "Hermes" }).locator(".agent-type-mark")
+    ).toHaveText("H");
     await page.locator(".member-chip").filter({ hasText: "Hermes" }).click();
     await expect(page.locator("#agent-trajectory")).toContainText("读取文件");
     await expect(page.locator("#trace-identity")).toContainText("原生结果：已完成");

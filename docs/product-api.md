@@ -213,6 +213,8 @@ Only finalized assistant `message_end` records count: stream updates and repeate
 
 Agent totals are grouped by their stable identity; historical members remain in the breakdown. Only current members link to the current execution trace, so historical rows cannot accidentally open another member or run. Exact Token counts are displayed without K/M rounding.
 
+Agent statistics also retain optional `backendId` and `backendName` from the durable delegation queue, including for historical members. The usage breakdown uses the same backend icon/type label as the team and trace views. When an older running host omits those fields, current member identity can be filled from the same Task's progress snapshot; usage counters are unchanged. Legacy delegations without backend metadata retain the Pi type.
+
 Missing/zero-filled provider usage is unavailable, not zero consumption. `totalTokens` is `null` when no response reported usage.
 
 The UI displays accumulated numeric counts without qualifiers or reporting-status notes; missing totals render as `—`. Coverage metadata remains available in the API.

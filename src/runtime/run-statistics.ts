@@ -350,7 +350,9 @@ export async function readRunStatistics(input: {
       const runRoot = join(taskRoot, "runs", id);
       const [metadata, queue, eventLog] = await Promise.all([
         readJson<{ createdAt?: string; updatedAt?: string }>(join(runRoot, "run.json"), {}),
-        readJson<Array<{ stepId: string; agentId: string }>>(join(runRoot, "queue.json"), []),
+        readJson<
+          Array<{ stepId: string; agentId: string; payload?: { backendId?: string; backendName?: string } }>
+        >(join(runRoot, "queue.json"), []),
         readFile(join(runRoot, "run_events.jsonl"), "utf8").catch(() => "")
       ]);
       const events: TimedEvent[] = eventLog.split(/\r?\n/).flatMap((line) => {
@@ -365,15 +367,25 @@ export async function readRunStatistics(input: {
       );
       const agents = await Promise.all(
         [
-          { agentId: "main", callId: undefined, path: join(runRoot, "runtime-output.log") },
+          {
+            agentId: "main",
+            callId: undefined,
+            backendId: "coworkos",
+            backendName: "CoworkOS",
+            path: join(runRoot, "runtime-output.log")
+          },
           ...[...members.values()].map((item) => ({
             agentId: item.agentId,
             callId: item.stepId,
+            backendId: item.payload?.backendId || "pi",
+            backendName: item.payload?.backendName,
             path: join(taskRoot, "sessions", item.agentId, `${id}.jsonl`)
           }))
         ].map(async (member) => ({
           agentId: member.agentId,
           callId: member.callId,
+          backendId: member.backendId,
+          backendName: member.backendName,
           ...(await readUsage(member.path))
         }))
       );
@@ -406,7 +418,15 @@ export async function readRunStatistics(input: {
   );
   const byAgent = new Map<
     string,
-    { agentId: string; callId?: string; current: boolean; summary: UsageAccumulator; scanning: boolean }
+    {
+      agentId: string;
+      callId?: string;
+      backendId?: string;
+      backendName?: string;
+      current: boolean;
+      summary: UsageAccumulator;
+      scanning: boolean;
+    }
   >();
   for (const run of runs)
     for (const agent of run.agents) {
@@ -418,6 +438,10 @@ export async function readRunStatistics(input: {
       };
       mergeUsage(combined.summary, agent.summary);
       combined.scanning ||= agent.scanning;
+      if (!combined.current || run.id === runId) {
+        combined.backendId = agent.backendId;
+        combined.backendName = agent.backendName;
+      }
       if (run.id === runId) {
         combined.current = true;
         combined.callId = agent.callId;
