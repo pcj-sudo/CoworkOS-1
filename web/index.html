@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="/assets/watch.css" />
     <link rel="stylesheet" href="/assets/goal.css" />
     <link rel="stylesheet" href="/assets/system-theme.css" />
+    <link rel="stylesheet" href="/assets/session-import.css" />
     <link rel="stylesheet" href="/assets/settings.css" />
     <link rel="stylesheet" href="/assets/styles/project-experience.css" />
     <link rel="stylesheet" href="/assets/dialogs.css" />
@@ -308,6 +309,7 @@
             </div>
           </div>
           <div class="sidebar-top">
+            <button class="nav-item" id="session-import-open" type="button">导入 Codex 会话</button>
             <button class="new-conversation" id="new-conversation" disabled>
               <span class="new-icon"
                 ><svg class="ui-icon"><use href="#i-arrow" /></svg></span
@@ -467,6 +469,7 @@
                 ></textarea>
                 <div id="upload-status" class="upload-status" role="status" hidden></div>
                 <div id="attachment-strip" class="attachment-strip" hidden></div>
+                <div id="task-creation-options"></div>
                 <div class="composer-bar">
                   <div class="composer-left">
                     <button

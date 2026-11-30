@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 import { readFixtureRequestBody } from "./http-request-body-fixture.mjs";
 import { protocolStream } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 const readRows = async (path) => (await readFile(path, "utf8")).trim().split("\n").map(JSON.parse);
 const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -62,15 +63,23 @@ for (const [api, compact] of [
         // Snapshot synchronously on header receipt, before consuming the body or
         // yielding: later disk writes cannot make this durability check pass.
         let receiptRows;
+        let receiptError;
         try {
           receiptRows = readFileSync(recordingPath, "utf8").trim().split("\n").map(JSON.parse);
         } catch (error) {
-          failures.push(error.stack ?? error.message);
+          receiptError = error;
         }
         const raw = await readFixtureRequestBody(request);
         let reply = { text: "请求归档回归失败。" };
         try {
           const body = JSON.parse(raw);
+          const auxiliary = auxiliaryRequestReply(body);
+          if (auxiliary) {
+            // Independent title/ETA sidecars do not use Main's request recorder.
+            response.writeHead(200, { "content-type": "text/event-stream" });
+            return response.end(protocolStream(api, auxiliary));
+          }
+          if (receiptError) failures.push(receiptError.stack ?? receiptError.message);
           received.push(body);
           const isSummary = !body.tools?.length;
           (isSummary ? summaries : mainReceived).push(body);

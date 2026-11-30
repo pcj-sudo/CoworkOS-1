@@ -1,3 +1,4 @@
+import { auxiliaryRequestPurpose } from "./auxiliary-request.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -17,18 +18,37 @@ test(
     const root = await mkdtemp(join(tmpdir(), "atria-conversation-api-"));
     const workspaceRoot = join(root, "workspace");
     const requests = [];
+    const titleRequests = [];
+    const estimateRequests = [];
     let child;
     let output = "";
     const model = createServer(async (request, response) => {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString());
-      requests.push(body);
+      const purpose = auxiliaryRequestPurpose(body);
+      const isTitleRequest = purpose === "title";
+      if (!purpose) requests.push(body);
       response.writeHead(200, { "content-type": "text/event-stream" });
       const send = (delta, finish_reason = null) =>
         response.write(
           `data: ${JSON.stringify({ id: `completion-${requests.length}`, object: "chat.completion.chunk", created: 1, model: "glm-5.3", choices: [{ index: 0, delta, finish_reason }] })}\n\n`
         );
+      if (purpose === "estimate") {
+        estimateRequests.push(body);
+        send({ role: "assistant", content: "60" });
+        send({}, "stop");
+        response.end("data: [DONE]\n\n");
+        return;
+      }
+      if (isTitleRequest) {
+        titleRequests.push(body);
+        await delay(300);
+        send({ role: "assistant", content: titleRequests.length === 1 ? "调整评测脚本" : "NA" });
+        send({}, "stop");
+        response.end("data: [DONE]\n\n");
+        return;
+      }
       send({
         role: "assistant",
         reasoning_content:
@@ -133,6 +153,28 @@ test(
         throw new Error(`Run did not finish: ${output}`);
       };
       let detail = await waitForCompletion();
+      for (let attempt = 0; attempt < 100 && !detail.task.titleChange; attempt++) {
+        await delay(10);
+        detail = await get("/api/tasks/conversation");
+      }
+      assert.equal(titleRequests.length, 1, "one title call on first user query, none on tool loop");
+      assert.deepEqual(titleRequests[0].messages.slice(0, -1), requests[0].messages);
+      assert.equal(estimateRequests.length, 1);
+      assert.deepEqual(estimateRequests[0].messages.slice(0, -1), requests[0].messages);
+      assert.equal(detail.task.title, "调整评测脚本");
+      const pending = detail.task.titleChange;
+      assert.ok(pending);
+      const refresh = await get("/api/tasks/conversation");
+      assert.equal(refresh.task.titleChange.expiresAt, pending.expiresAt);
+      const undo = await fetch(`${base}/api/tasks/conversation`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ undoTitleChange: pending.id })
+      });
+      assert.equal(undo.status, 200);
+      const undone = await undo.json();
+      assert.equal(undone.titleChange, undefined);
+      assert.ok(!undone.titleHistory.some((entry) => entry.title === "调整评测脚本"));
       assert.equal(requests.length, 2);
       assert.ok(
         requests.every((request) => request.reasoning_effort === "high"),
@@ -176,6 +218,9 @@ test(
       });
       assert.notEqual(next.runId, run.runId);
       detail = await waitForCompletion();
+      assert.equal(titleRequests.length, 2, "next user query judges title again");
+      assert.equal(estimateRequests.length, 2, "next user query estimates the complete run again");
+      assert.equal(detail.task.titleChange, undefined, "NA leaves title unchanged");
       assert.equal(
         requests.length,
         3,

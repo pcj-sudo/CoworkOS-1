@@ -558,7 +558,7 @@ function toolSchema(name: string) {
       cwd: Type.Optional(
         Type.String({
           description:
-            "Relative directory to run in. Defaults to the project when project writes are enabled, otherwise this Agent's working directory."
+            "Absolute or relative working directory. Defaults to the selected project, or this Agent's directory when no project is selected. Relative work/, deliverables/ and logs/ use the Agent directory."
         })
       )
     });
@@ -569,7 +569,7 @@ function toolSchema(name: string) {
       cwd: Type.Optional(
         Type.String({
           description:
-            "Relative directory to run in. Defaults to the project when project writes are enabled, otherwise this Agent's working directory. Omit cwd to use that default; absolute paths are rejected."
+            "Absolute or relative working directory. Defaults to the selected project, or this Agent's directory when no project is selected. Relative work/, deliverables/ and logs/ use the Agent directory."
         })
       )
     });
@@ -587,7 +587,12 @@ function toolSchema(name: string) {
   if (name === "start_job")
     return Type.Object({
       command: Type.String({ description: "Shell command to run in the background." }),
-      cwd: Type.Optional(Type.String({ description: "Relative directory to run in." }))
+      cwd: Type.Optional(
+        Type.String({
+          description:
+            "Absolute or relative working directory; defaults to the project or Agent directory. Relative work/, deliverables/ and logs/ use the Agent directory."
+        })
+      )
     });
   if (name === "check_job")
     return Type.Object({
@@ -608,15 +613,15 @@ function description(name: string): string {
   if (name === "visit")
     return "Read a public HTTP(S) source URL and return readable evidence with provenance.";
   if (name === "read_file")
-    return "Read a UTF-8 file inside this Agent's own working directory. To inspect other Agents or shared Task state, use browse_workspace instead.";
+    return "Read a UTF-8 file using the host user's permissions. Absolute paths are accepted; relative paths use the project directory, or this Agent's directory when no project is selected. Relative work/, deliverables/ and logs/ paths use this Agent's private directory. browse_workspace provides a convenient read-only view of shared Task state.";
   if (name === "write_file")
-    return "Create or replace a UTF-8 file inside this Agent's own working directory. Main can write accepted user files through its configured artifacts/ route to the Task final directory; Subagents keep candidate outputs in their own deliverables/. For Main, context/memory.md is durable task state. context/messages.json and context/state.json are framework-managed and cannot be edited.";
+    return "Create or replace a UTF-8 file using the host user's permissions, without a project-write grant. Absolute paths are accepted; ordinary relative paths use the project directory or the Agent directory when no project is selected. Relative work/, deliverables/ and logs/ paths use the Agent directory. Main's configured artifacts/ route publishes accepted files; Subagents keep candidates in deliverables/. The Agent's context/messages.json and context/state.json remain framework-managed.";
   if (name === "apply_patch")
     return "Prefer apply_patch for small edits to a workspace file. oldText must match exactly once. If matching fails, use read_file to inspect the current file, then copy its exact text and add surrounding context before retrying. Do not switch to rewriting the whole file through bash, Python or a heredoc merely because matching failed; use write_file for intentional whole-file replacement. Main should use this to make small updates to context/memory.md; context/messages.json and context/state.json are framework-managed.";
   if (name === "run_command")
-    return "Run a foreground command. When project writes are enabled it runs in the project directory through a shell, supporting pipes and redirection; otherwise it runs in this Agent's working directory without a shell. On Unix, completion, cancellation and timeout also stop ordinary descendants. Use start_job for commands that must continue after this call returns.";
+    return "Run a foreground command. Without args, command is a shell string supporting pipes and redirection; non-empty args are passed literally to the executable without a shell. Default cwd is the project directory, or the Agent directory when no project is selected. Explicit cwd accepts absolute paths and the same relative paths as file tools. Run repository checks in the real checkout or a Git worktree, not a source-only copy. On Unix, completion, cancellation and timeout stop ordinary descendants. Use start_job for persistent commands when available.";
   if (name === "run_tests")
-    return "Run a test command. Defaults to npm in the project when project writes are enabled, otherwise in this Agent's working directory. Pass command and args to use another test runner; cwd must be relative to those allowed roots.";
+    return "Run a test command, defaulting to npm in the project directory or the Agent directory when no project is selected. Pass command and args for another test runner. Explicit args are literal argv without a shell; with no args the command string uses a shell. cwd accepts absolute or relative paths using the file-tool rules.";
   if (name === "browse_workspace")
     return "Read-only browser for the whole Task workspace, including its structure, other Agents' working files and progress, artifacts, sessions, run events, queue and manifests. Use mode=tree, read or search; it cannot modify files or run commands.";
   if (name === "start_job")

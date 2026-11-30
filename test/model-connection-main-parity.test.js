@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { testModelConnection } from "../dist/src/runtime/model-connection.js";
 import { PiSession } from "../dist/src/runtime/pi-session.js";
 import { protocolStream } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 const exec = promisify(execFile);
 const profiles = [
@@ -55,6 +56,11 @@ for (const api of ["openai-completions", "openai-responses"]) {
           let raw = "";
           for await (const part of request) raw += part;
           const body = JSON.parse(raw);
+          const auxiliary = auxiliaryRequestReply(body);
+          if (auxiliary) {
+            response.writeHead(200, { "content-type": "text/event-stream" });
+            return response.end(protocolStream(api, auxiliary));
+          }
           const contract = {
             path: request.url,
             model: body.model,

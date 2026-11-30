@@ -1,3 +1,4 @@
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { readFixtureRequestBody } from "./http-request-body-fixture.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -162,6 +163,11 @@ async function provider(t, handle) {
         body: JSON.parse(raw),
         api: request.url.endsWith("/responses") ? "openai-responses" : "openai-completions"
       };
+      const auxiliary = auxiliaryRequestReply(item.body);
+      if (auxiliary) {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        return response.end(protocolStream(item.api, auxiliary));
+      }
       requests.push(item);
       const reply = await handle(item, requests.length, response);
       if (reply) {

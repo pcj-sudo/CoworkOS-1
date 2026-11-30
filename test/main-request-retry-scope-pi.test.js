@@ -1,3 +1,4 @@
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { readFixtureRequestBody } from "./http-request-body-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -20,7 +21,18 @@ async function fixture(t, handle, api = "openai-completions", { separateResource
   const server = createServer(async (request, response) => {
     if (request.method !== "POST") return response.end(JSON.stringify({ data: [{ id: "scope-fixture" }] }));
     const raw = await readFixtureRequestBody(request);
-    received.push({ raw, body: JSON.parse(raw) });
+    const body = JSON.parse(raw);
+    const auxiliary = auxiliaryRequestReply(body);
+    if (auxiliary) {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      return response.end(
+        protocolStream(
+          request.url.endsWith("/responses") ? "openai-responses" : "openai-completions",
+          auxiliary
+        )
+      );
+    }
+    received.push({ raw, body });
     if (received.length === 2) {
       response.writeHead(400, { "content-type": "application/json" });
       return response.end(JSON.stringify({ error: { message: "isolated failed document request" } }));

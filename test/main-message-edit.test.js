@@ -1,3 +1,4 @@
+import { readMainSessionSelection } from "../dist/src/runtime/main-session-selection.js";
 import { finishMessageEditTransaction } from "../dist/src/runtime/main-message-edit-transaction.js";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -113,6 +114,7 @@ test("SDK branch retains full prefix, archives old records and resumes only the 
   const originalFile = f.session.getSessionFile();
   const originalBytes = await readFile(originalFile, "utf8");
   const branch = await prepareMessageEdit(f.root, "task", f.request, "new input", "new-run");
+  assert.equal((await readMainSessionSelection(f.root, "task")).sessionFile, branch.sessionFile);
   const session = SessionManager.open(branch.sessionFile);
   assert.deepEqual(
     session.buildSessionContext().messages.map((message) => message.content[0].text),

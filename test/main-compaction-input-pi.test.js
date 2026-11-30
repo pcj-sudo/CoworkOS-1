@@ -51,6 +51,17 @@ for (const mode of ["automatic", "explicit"])
       let output = "";
       const server = createServer(async (request, response) => {
         const body = JSON.parse(await readFixtureRequestBody(request));
+        const instruction = textOf(body.messages.slice(-1));
+        const auxiliary = instruction.startsWith("为本会话判断当前任务标题。")
+          ? "NA"
+          : instruction.startsWith("Predict the total wall-clock seconds")
+            ? "60"
+            : undefined;
+        if (auxiliary) {
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.end(protocolStream("openai-completions", { text: auxiliary }));
+          return;
+        }
         requests.push(body);
         let reply;
         let highUsage = false;

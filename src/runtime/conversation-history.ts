@@ -2,6 +2,23 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readQueuedUserTurn } from "./queued-user-turn.js";
 import { conversationMessages, type ConversationMessage } from "./conversation-view.js";
+import { conversationHistoryFileCache } from "./conversation-history-cache.js";
+import { indexedConversationProjection } from "./conversation-history-projection.js";
+export { compactTaskRuntimeEvents } from "./conversation-history-projection.js";
+
+const projections = new WeakMap<
+  Array<Record<string, unknown>>,
+  ReturnType<typeof indexedConversationProjection>
+>();
+
+/** UI-only snapshot. Completed assistant deltas are omitted without changing
+ * persisted logs, original event indexes, or the full replay used by editing. */
+export async function readTaskConversationSnapshot(
+  workspaceRoot: string,
+  taskId: string
+): Promise<Array<Record<string, unknown>>> {
+  return readRuntimeHistory(workspaceRoot, taskId, true);
+}
 
 export function runtimeEventRecord(
   taskId: string,
@@ -28,6 +45,14 @@ export async function readTaskRuntimeEvents(
   workspaceRoot: string,
   taskId: string
 ): Promise<Array<Record<string, unknown>>> {
+  return readRuntimeHistory(workspaceRoot, taskId, false);
+}
+
+async function readRuntimeHistory(
+  workspaceRoot: string,
+  taskId: string,
+  compact: boolean
+): Promise<Array<Record<string, unknown>>> {
   const directory = join(workspaceRoot, taskId, "runs");
   let entries;
   try {
@@ -43,8 +68,8 @@ export async function readTaskRuntimeEvents(
         const path = join(directory, entry.name);
         const [metadata, output, ledger] = await Promise.all([
           readFile(join(path, "run.json"), "utf8").catch(() => "{}"),
-          readFile(join(path, "runtime-output.log"), "utf8").catch(() => ""),
-          readFile(join(path, "run_events.jsonl"), "utf8").catch(() => "")
+          conversationHistoryFileCache.read(join(path, "runtime-output.log")),
+          conversationHistoryFileCache.read(join(path, "run_events.jsonl"))
         ]);
         let createdAt = "";
         try {
@@ -52,35 +77,29 @@ export async function readTaskRuntimeEvents(
         } catch {
           /* older runs may lack metadata */
         }
-        const events = output.split(/\r?\n/).flatMap((line) => {
-          try {
-            const value = JSON.parse(line);
-            return value && typeof value === "object" ? [value as Record<string, unknown>] : [];
-          } catch {
-            return [];
-          }
-        });
-        const ledgerEvents = ledger.split(/\r?\n/).flatMap((line) => {
-          try {
-            const value = JSON.parse(line);
-            return [
+        const ledgerEvents = ledger.filter(
+          (value) =>
+            [
               "user.interjected",
               "user.message_promoted",
               "user.message_cancelled",
               "inbox.consumed"
-            ].includes(value.type) || /^main\.run_(completed|failed|waiting|cancelled)$/.test(value.type)
-              ? [value]
-              : [];
-          } catch {
-            return [];
-          }
-        });
+            ].includes(String(value.type)) ||
+            /^main\.run_(completed|failed|waiting|cancelled)$/.test(String(value.type))
+        );
+        let events = compact ? projections.get(output) : undefined;
+        if (!events) {
+          events = compact
+            ? indexedConversationProjection(output)
+            : output.map((event, index) => ({ event, index }));
+          if (compact) projections.set(output, events);
+        }
         return { runId: entry.name, createdAt, events, ledgerEvents };
       })
   );
   runs.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.runId.localeCompare(b.runId));
   return runs.flatMap((run) => [
-    ...run.events.map((event, index) => runtimeEventRecord(taskId, run.runId, index, event)),
+    ...run.events.map(({ event, index }) => runtimeEventRecord(taskId, run.runId, index, event)),
     ...run.ledgerEvents
   ]);
 }

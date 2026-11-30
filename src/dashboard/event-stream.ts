@@ -3,7 +3,7 @@ import { open, readFile, stat, readdir, type FileHandle } from "node:fs/promises
 import { type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { runtimeEventRecord } from "../runtime/conversation-history.js";
+import { compactTaskRuntimeEvents, runtimeEventRecord } from "../runtime/conversation-history.js";
 
 export async function readJsonFile<T>(path: string, fallback: T): Promise<T> {
   try {
@@ -199,6 +199,11 @@ export function streamRunEvents(
   };
   let ledgerStarted = false;
   let runtimeCursor = 0;
+  let runtimeStarted = false;
+  const streamQuery = new URL(request.url || "/", "http://localhost").searchParams;
+  const afterValue = streamQuery.get("afterRun") === runId ? streamQuery.get("after") : null;
+  const parsedAfter = afterValue !== null && /^(?:0|[1-9]\d*)$/.test(afterValue) ? Number(afterValue) : -1;
+  const afterIndex = Number.isSafeInteger(parsedAfter) ? parsedAfter : -1;
   let closed = false;
   let emitting = false;
   let ledgerReadAt = -Infinity;
@@ -267,10 +272,16 @@ export function streamRunEvents(
         isClosed: () => closed
       });
       if (closed) return;
-      for (const event of runtimeEvents) {
-        const record = runtimeEventRecord(taskId, runId, runtimeCursor, event);
+      const records = runtimeEvents.flatMap((event) => {
+        const index = runtimeCursor++;
+        return index > afterIndex ? [runtimeEventRecord(taskId, runId, index, event)] : [];
+      });
+      // Reconnects bootstrap from settled snapshots, not every historical token.
+      // Once attached, preserve the exact live suffix and original event IDs.
+      const replay = runtimeStarted ? records : compactTaskRuntimeEvents(records);
+      runtimeStarted = true;
+      for (const record of replay) {
         response.write(`id: ${record.eventId}\ndata: ${JSON.stringify(record)}\n\n`);
-        runtimeCursor += 1;
       }
     } catch {
       // The run file may not exist until the first event is committed.

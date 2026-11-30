@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
-import { createProjectController } from "../web/assets/controllers/project-controller.js";
+import { createTaskLineageController } from "../web/assets/controllers/task-lineage-controller.js";
+import { navigationActivity, createProjectController } from "../web/assets/controllers/project-controller.js";
 import { createComposerSession } from "../web/assets/controllers/composer-session.js";
 
 const project = (id) => ({
@@ -28,7 +29,8 @@ function fixture(t, request = async () => ({}), isTaskVisible) {
   };
   const began = [],
     calls = [],
-    applicationWorkspaces = [];
+    applicationWorkspaces = [],
+    toasts = [];
   let navigation = 0;
   const controller = createProjectController({
     state,
@@ -49,12 +51,15 @@ function fixture(t, request = async () => ({}), isTaskVisible) {
     shortDate: () => "",
     taskMenuOpen: () => false,
     openTaskMenu() {},
-    showToast() {},
+    showToast(message) {
+      toasts.push(message);
+    },
     getNavigationIdentity: () => navigation,
     getApplicationWorkspaces: () => applicationWorkspaces,
     isTaskVisible: isTaskVisible && ((task) => isTaskVisible(task, state))
   });
   t.after(() => {
+    controller.destroy();
     $("#project-cancel")?.click();
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete globalThis[key];
@@ -71,6 +76,7 @@ function fixture(t, request = async () => ({}), isTaskVisible) {
     calls,
     submit,
     applicationWorkspaces,
+    toasts,
     navigate: () => navigation++
   };
 }
@@ -221,7 +227,7 @@ test("creation uses the project contract, preserves new selection during a delay
   const pending = f.submit();
   f.controller.select("b");
   f.navigate();
-  release({ project: { ...project("new"), projectName: "新项目", updatedAt: "2026-10-11T01:00:00.000Z" } });
+  release({ project: { ...project("new"), projectName: "新项目", updatedAt: new Date().toISOString() } });
   await pending;
   assert.deepEqual(JSON.parse(f.calls[0].options.body), {
     projectName: "新项目",
@@ -506,4 +512,238 @@ test("legacy empty migration groups require document evidence while named empty 
   assert.equal(f.$('[data-project="test"]'), null);
   assert.ok(f.$('[data-project="kept"]'));
   assert.ok(f.$('[data-project="a"]'));
+});
+
+const pendingTask = (expiresAt = Date.now() + 120000) => ({
+  taskId: "pending",
+  projectId: "a",
+  goal: "Original",
+  title: "Suggested",
+  titleChange: {
+    id: "change-1",
+    previousTitle: "Original",
+    title: "Suggested",
+    createdAt: new Date(Date.now() - 1000).toISOString(),
+    expiresAt: new Date(expiresAt).toISOString()
+  }
+});
+function acceptPending(f, task = pendingTask()) {
+  f.controller.accept({ projects: [project("a")], tasks: [task] });
+  f.controller.render();
+  return task;
+}
+const flushTitleUndo = () => new Promise((resolve) => setImmediate(resolve));
+
+test("pending title survives refresh with original deadline and expires with no idle timer", (t) => {
+  let now = 1000000;
+  const timers = new Map();
+  let timerId = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, delay) => {
+    timers.set(++timerId, { fn, delay });
+    return timerId;
+  });
+  t.mock.method(globalThis, "clearTimeout", (id) => timers.delete(id));
+  const f = fixture(t);
+  const task = acceptPending(f, pendingTask(now + 4000));
+  assert.ok(f.$(".is-title-pending"));
+  assert.equal(f.$("[data-undo-title]").getAttribute("aria-label"), "撤回标题更改");
+  assert.equal(f.$("[data-undo-title]").parentNode, f.$("[data-task]").parentNode);
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].delay, 4000);
+  now += 2500;
+  acceptPending(f, structuredClone(task));
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].delay, 1500, "refresh does not restart the two-minute deadline");
+  now += 1500;
+  [...timers.values()][0].fn();
+  assert.equal(f.$(".is-title-pending"), null);
+  assert.equal(f.$("[data-undo-title]"), null);
+  assert.equal(timers.size, 0);
+  acceptPending(f, pendingTask(now + 1000));
+  assert.equal(timers.size, 1);
+  f.controller.destroy();
+  assert.equal(timers.size, 0, "controller cleanup cancels its pending expiry");
+});
+
+test("undo PATCH merges both task collections, preserves selection and blocks duplicate clicks", async (t) => {
+  let finish;
+  const f = fixture(
+    t,
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  acceptPending(f);
+  f.state.selected = "another-task";
+  f.$("[data-undo-title]").click();
+  f.$("[data-undo-title]").click();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].path, "/api/tasks/pending");
+  assert.deepEqual(JSON.parse(f.calls[0].options.body), { undoTitleChange: "change-1" });
+  finish({ taskId: "pending", title: "Original" });
+  await flushTitleUndo();
+  assert.equal(f.state.tasks[0].title, "Original");
+  assert.equal(f.state.projects[0].tasks[0].title, "Original");
+  assert.equal(f.state.selected, "another-task");
+  assert.equal(f.$("[data-undo-title]"), null);
+});
+
+test("late undo response cannot overwrite a newer title from refresh", async (t) => {
+  let finish;
+  const f = fixture(
+    t,
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  acceptPending(f);
+  f.$("[data-undo-title]").click();
+  const newer = {
+    ...pendingTask(),
+    title: "Newer",
+    titleChange: { ...pendingTask().titleChange, id: "change-2" }
+  };
+  acceptPending(f, newer);
+  finish({ taskId: "pending", title: "Original" });
+  await flushTitleUndo();
+  assert.equal(f.state.tasks[0].title, "Newer");
+  assert.equal(f.state.projects[0].tasks[0].title, "Newer");
+});
+
+test("undo failure keeps pending title and reports a toast; destroy cancels expiry", async (t) => {
+  const f = fixture(t, async () => {
+    throw new Error("撤回失败，请重试");
+  });
+  acceptPending(f);
+  f.$("[data-undo-title]").click();
+  await flushTitleUndo();
+  assert.deepEqual(f.toasts, ["撤回失败，请重试"]);
+  assert.ok(f.$(".is-title-pending"));
+  assert.equal(f.$("[data-undo-title]").disabled, false);
+  f.controller.destroy();
+});
+
+test("activity fallback uses 3/7 days and running overrides archival", () => {
+  const now = Date.now(),
+    old = (days) => new Date(now - days * 86400000).toISOString();
+  assert.equal(navigationActivity({ updatedAt: old(2) }, now).state, "active");
+  assert.equal(navigationActivity({ updatedAt: old(3) }, now).state, "faded");
+  assert.equal(navigationActivity({ updatedAt: old(7) }, now).state, "archived");
+  assert.equal(
+    navigationActivity({ status: "running", archived: true, updatedAt: old(8) }, now).state,
+    "active"
+  );
+});
+
+test("faded tasks follow active tasks; archive sorts and opens without restoring or running", (t) => {
+  const f = fixture(t);
+  const tasks = [
+    { taskId: "faded", projectId: "a", goal: "灰", pinned: true, activity: { state: "faded" } },
+    { taskId: "active", projectId: "a", goal: "活跃", activity: { state: "active" } },
+    {
+      taskId: "old",
+      projectId: "a",
+      goal: "旧",
+      activity: { state: "archived", archivedAt: "2026-01-01", lastActiveAt: "2026-03-01" }
+    },
+    {
+      taskId: "new",
+      projectId: "a",
+      goal: "新",
+      activity: { state: "archived", archivedAt: "2026-02-01", lastActiveAt: "2026-01-01" }
+    }
+  ];
+  f.controller.accept({ projects: [project("a")], tasks });
+  f.controller.render();
+  assert.deepEqual(
+    [...f.$("#project-list").querySelectorAll("[data-task]")].map((n) => n.dataset.task),
+    ["active", "faded"]
+  );
+  assert.ok(f.$(".conversation-row.is-faded"));
+  f.$("[data-toggle-archive]").click();
+  assert.deepEqual(
+    [...f.$("#project-list").querySelectorAll("[data-task]")].map((n) => n.dataset.task),
+    ["new", "old"]
+  );
+  const sort = f.$("[data-archive-sort]");
+  sort.querySelector('[value="archivedAt"]').removeAttribute("selected");
+  sort.querySelector('[value="lastActiveAt"]').setAttribute("selected", "");
+  sort.dispatchEvent(new f.window.Event("change"));
+  assert.deepEqual(
+    [...f.$("#project-list").querySelectorAll("[data-task]")].map((n) => n.dataset.task),
+    ["old", "new"]
+  );
+  f.$('[data-task="old"]').click();
+  assert.equal(f.state.selected, "old");
+  assert.equal(tasks[2].activity.state, "archived");
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.began, []);
+});
+
+test("lineage displays full chronological history and forks; late task responses cannot replace current panel", async (t) => {
+  let lineage;
+  t.after(() => lineage?.destroy());
+  const f = fixture(t);
+  const pending = new Map();
+  lineage = createTaskLineageController({
+    api: (path) => new Promise((resolve) => pending.set(path, resolve)),
+    getSelectedTaskId: () => f.state.selected
+  });
+  f.state.selected = "a";
+  const a = lineage.open();
+  f.state.selected = "b";
+  lineage.sync();
+  const b = lineage.open();
+  pending.get("/api/tasks/b/title-history")({
+    branches: [
+      {
+        taskId: "b",
+        entries: Array.from({ length: 40 }, (_, i) => ({
+          id: String(i),
+          title: `完整标题${i}`,
+          effectiveAt: new Date(1000 * (40 - i)).toISOString()
+        })),
+        fork: { parentTaskId: "parent", atEntryId: "cut", createdAt: new Date(500).toISOString() }
+      }
+    ],
+    incomplete: true
+  });
+  await b;
+  assert.equal(f.$(".task-lineage-timeline").children.length, 41);
+  assert.equal(f.$(".task-lineage-timeline").firstElementChild.className, "task-lineage-fork");
+  assert.match(f.$("[data-lineage-content]").textContent, /部分历史不可用/);
+  pending.get("/api/tasks/a/title-history")({
+    branches: [{ taskId: "a", entries: [{ id: "old", title: "不应出现", effectiveAt: "2026-01-01" }] }]
+  });
+  await a;
+  assert.doesNotMatch(f.$("[data-lineage-content]").textContent, /不应出现/);
+});
+
+test("lineage failures are readable and retryable; close invalidates in-flight response", async (t) => {
+  let lineage;
+  t.after(() => lineage?.destroy());
+  const f = fixture(t);
+  f.state.selected = "failure";
+  let fail = true,
+    release;
+  lineage = createTaskLineageController({
+    api: async () => {
+      if (fail) throw new Error("离线");
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    },
+    getSelectedTaskId: () => f.state.selected
+  });
+  await lineage.open();
+  assert.match(f.$('[role="alert"]').textContent, /离线/);
+  fail = false;
+  f.$("[data-lineage-retry]").click();
+  f.$("[data-lineage-close]").click();
+  release({ branches: [] });
+  await flushTitleUndo();
+  assert.equal(f.$(".task-lineage-backdrop").hidden, true);
 });

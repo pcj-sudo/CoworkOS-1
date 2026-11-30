@@ -1,3 +1,4 @@
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -25,7 +26,11 @@ test(
     const heldResponse = new Promise((resolve) => {
       release = resolve;
     });
-    const provider = await modelProtocolFixture("openai-completions", async (_body, requests) => {
+    const requests = [];
+    const provider = await modelProtocolFixture("openai-completions", async (body) => {
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) return auxiliary;
+      requests.push({ body });
       if (requests.length === 1)
         return {
           name: "bash",
@@ -62,7 +67,7 @@ test(
     const queuedText = "RESTART_QUEUED_INPUT";
     await api("/api/tasks", { taskId, goal: prompt });
     const first = await api(`/api/tasks/${taskId}/run`, { prompt });
-    await waitFor(() => provider.requests.length === 2, "the completed tool must reach the next model call");
+    await waitFor(() => requests.length === 2, "the completed tool must reach the next model call");
     assert.equal(await readFile(join(dashboard.root, "effect.txt"), "utf8"), "once\n");
     const queued = await api(`/api/tasks/${taskId}/interject`, {
       message: queuedText,
@@ -89,13 +94,13 @@ test(
     assert.equal(restored.task.activeRunId, first.runId);
     assert.equal(restored.runtime.active, false);
     assert.equal((await readQueued()).state, "ready");
-    assert.equal(provider.requests.length, 2, "restart alone must not issue another model request");
+    assert.equal(requests.length, 2, "restart alone must not issue another model request");
     release();
 
     const resumed = await api(`/api/tasks/${taskId}/interject/${queued.messageId}/steer`, {});
     assert.equal(resumed.runId, first.runId);
-    await waitFor(() => provider.requests.length === 3, "the queued request must reach the resumed model");
-    const messages = provider.requests[2].body.messages;
+    await waitFor(() => requests.length === 3, "the queued request must reach the resumed model");
+    const messages = requests[2].body.messages;
     assert.ok(
       messages.some(
         (message) =>
@@ -116,6 +121,6 @@ test(
     assert.equal((await api(`/api/tasks/${taskId}`)).task.status, "completed");
     assert.equal((await readQueued()).state, "consumed");
     assert.equal(await readFile(join(dashboard.root, "effect.txt"), "utf8"), "once\n");
-    assert.equal(provider.requests.length, 3);
+    assert.equal(requests.length, 3);
   }
 );

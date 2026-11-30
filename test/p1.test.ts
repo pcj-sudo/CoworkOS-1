@@ -38,7 +38,7 @@ async function main(): Promise<void> {
           .execute({ path: "context/state.json", oldText: "version", newText: "broken" }),
       /framework-managed/
     );
-    await assert.rejects(() => tools.get("read_file")!.execute({ path: "../escape" }), /escapes workspace/);
+    await assert.rejects(() => tools.get("read_file")!.execute({ path: "\u0000" }), /NUL bytes/);
     const command = await tools
       .get("run_command")
       ?.execute({ command: "node", args: ["-e", "console.log(42)"] });
@@ -105,7 +105,10 @@ async function main(): Promise<void> {
       assert.match(JSON.stringify(tree), /agents\/subagents\/s1\/progress\.md/);
       const search = await scoped.get("browse_workspace")?.execute({ mode: "search", query: "green" });
       assert.match(JSON.stringify(search), /progress\.md/);
-      await assert.rejects(() => scoped.get("read_file")!.execute({ path: "../" }), /escapes workspace/);
+      const external = await scoped.get("read_file")!.execute({
+        path: join(shared, "agents", "subagents", "s1", "progress.md")
+      });
+      assert.match(JSON.stringify(external), /tests are green/);
     } finally {
       await rm(shared, { recursive: true, force: true });
     }

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { ResourceFiles } from "../dist/src/applications/resource-files.js";
 
 test(
@@ -24,8 +25,12 @@ test(
       step = 0,
       resourceId,
       uploadId;
+    const mainRequests = [];
     const failures = [];
-    const model = await modelProtocolFixture("openai-completions", (request) => {
+    const model = await modelProtocolFixture("openai-completions", (request, requests) => {
+      const auxiliary = auxiliaryRequestReply(request);
+      if (auxiliary) return auxiliary;
+      mainRequests.push(request);
       try {
         const names = request.tools.map((tool) => tool.function.name);
         assert.ok(names.includes("read_document"));

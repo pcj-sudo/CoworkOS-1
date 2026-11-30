@@ -20,6 +20,18 @@ Main 的最近一条模型请求执行快照位于 `<task-storage-root>/<taskId>
 
 可选组件位于用户可写的 `<ATRIA_HOME>/components/`，默认 `~/.atria/components/`；桌面宿主沿用其实际用户数据目录，`ATRIA_COMPONENTS_HOME` 可显式覆盖。各组件的 `versions/` 保存受管运行时，`current.json` 原子切换当前版本，安装锁和进度与 Task 数据分开。安装、停用和卸载均不移动项目、应用文档或 Task；卸载只删除受管版本，不删除发现的外部安装。详见 [可选组件](optional-components.md)。
 
+## Codex 导入档案与会话选择
+
+来源快照、handle 与操作 journal 保存在 `<task-storage-root>/.session-imports/`，不属于普通 Task。准备阶段在操作私有 staging 根创建完整 Task，校验原生 Pi 冷读后，目录原子 rename 才发布到正常存储根。journal 和受管前缀校验支持同一操作重试；不扫描或删除来源目录。
+
+已发布 Task 的 `imports/codex/` 保存 `source.jsonl`、`records.json`、`manifest.json`、`report.json`。其中 raw、记录和详情可能含历史敏感输出，应与 Task 一起保护；默认 HTTP 预览和报告不返回正文。导入副本保留到明确删除 Task/受管导入数据，来源文件不受影响。当前未提供独立暂存回收策略，失败操作可重试或取消。
+
+`sessions/main/selected-session.json`（version 1、taskId、sessionFile）保存当前选定的受管 Pi 文件，独立于编辑版本事务。选择文件必须位于该 Task 的 `sessions/main/pi/`，且路径和文件不能通过符号链接逃逸。Main、CLI 和消息编辑共用选择；项目 CWD 改变时 fork 后更新记录。导入不生成 Run，不伪造 request-retry 快照；context/messages.json 从冷读的原生分支投影。
+
+导入 Task 超出上下文预算时可像普通 Pi 会话一样生成有界原生摘要并在同 Task 继续；摘要有损且有模型费用，但原始 `imports/codex/` 档案和 Pi 完整分支保留，不重新执行历史工具。聊天展示使用完整 `getBranch()` 的原 message entries 严格验证 cold-prefix provenance，不用压缩后的模型 `buildSessionContext()` 替换可见旧历史。续接预算使用 SDK 估算，计入 system/tools/messages 与输出预留，不声称精确 token 数，也不把图片 base64 当普通文本计数；不支持图片的模型不得静默省略图片。最新用户输入或保留尾部仍超限时安全失败，不无限循环。细节见 [同 Task 原生压缩与旧导入升级](codex-session-import.md#同-task-原生压缩与旧导入升级)。
+
+旧 v1 图片表达升级在同 Task 的 `imports/codex/upgrades/` 保存不可变 revision/操作记录，创建新的受管 Pi 文件并原子切换 `selected-session.json`；原 `source.jsonl`、规范记录、清单与旧 Pi 不覆盖，完整续聊尾部保留。升级在 Task/项目空闲准入锁内重验预期会话与清单哈希，使用稳定 `requestId` 恢复，不调用模型、不创建新 Task。备份应包含所有原档案、升级 revision 和 Pi 文件，不能只保存当前模型摘要；接口见 [导入升级](product-api.md#imported-session-upgrade)。
+
 ## 临时工作区
 
 默认独立应用与无项目会话分别创建 `<dirname(global-index)>/temporary-workspaces/<uuid>/`，通常位于 `~/.atria/runtime/temporary-workspaces/`。这些目录持久保存，不属于 OS 临时目录，也不登记为共享默认 workspace 或普通空项目。每空间有 `.atria-temporary-workspace.json`（版本 1、workspaceId、holdingTaskId、taskStorageRoot、createdAt、retention=`until-explicit-discard`）；目录和记录身份必须匹配，路径 canonical 化且拒绝符号链接。
@@ -58,11 +70,23 @@ Cancellation, tab closure and shutdown retain all managed materials. No automati
 
 ## 项目与会话归属
 
-App / Web 项目索引保存在全局工作区索引同级的 `projects.json`，默认 `~/.atria/runtime/projects.json`。它保存项目名称、稳定 `projectId`、工作文件夹 `projectDirectory` 和时间；空项目也持久保留。新项目 ID 为 `project_<uuid>`，旧目录分组保留原绝对路径 ID。会话 `task.json` 记录 `projectId`、`projectCatalogPath` 和目录快照；读取时以所属项目已提交的目录为准，工作文件夹调整不搬移 Task 目录、历史、记忆、产物或应用资源。
+App / Web 项目索引保存在全局工作区索引同级的 `projects.json`，默认 `~/.atria/runtime/projects.json`。它保存项目名称、稳定 `projectId`、工作文件夹 `projectDirectory` 和时间；空项目也持久保留。新项目 ID 为 `project_<uuid>`，旧目录分组保留原绝对路径 ID。会话 `task.json` 记录 `projectId`、`projectCatalogPath` 和目录快照；普通会话读取时以所属项目已提交的目录为准，有 `executionWorkspaceRoot` 的独立副本则保留自己的执行 CWD。工作文件夹调整不搬移独立执行副本、Task 目录、历史、记忆、产物或应用资源。
 
 项目目录更新先保存可恢复意图，更新关联会话快照后再提交项目记录；中途退出可在重新打开时完成，损坏记录会拒绝覆盖并保留原文件。Main、交互 CLI、子智能体、待回复、休眠唤醒或命令任务仍在使用项目时，禁止修改工作文件夹。`<task-storage-root>/<taskId>/agents/main/project-execution.json` 是 Main 启动和进程存活的执行租约，覆盖 CLI 两轮输入之间的空档；退出或停止后释放。重命名不改变目录。
 
 后续 Dashboard 和关联 CLI 会话继承项目目录。目录改变后继续原 Pi 历史时，启动器按新 CWD 派生会话并保留源 transcript；旧消息中的绝对路径和外部文档引用保持原值。项目使用流程见 [运行时参考](runtime-reference.md#会话与消息)，接口见 [Product API](product-api.md)。
+
+## 独立执行副本、准备上下文与估时
+
+高级创建仍把 `task.json`、历史和 Run 写入真实 Task 存储，`projectId` 保留项目归属；可选 `executionWorkspaceRoot` 指向独立工具 CWD，优先于项目目录。副本位于项目 catalog 同级的 `task-workspaces/<taskId>-<uuid>/`，不是另一个 Task 存储根，项目换目录不移动它。复制当前工作文件（包括未提交内容），排除 `.cowork` 和可识别 Task 运行存储；解引用符号链接，拒绝循环、特殊文件及外置 Git 元数据。复制在项目锁内拒绝同源运行/等待、执行租约、休眠或后台 jobs；仍不是 OS 原子快照或安全沙箱，复制期间须协调外部人工/进程写入。保留、备份时包含副本和 Task 存储两处；准备失败不会删除已分配副本或已有 Task。
+
+catalog 同级的 `task-creations/<sha256(requestId-or-taskId)>.json` 保存创建参数签名、Task 身份及 created/ready 进度，私有权限 600、锁与原子替换保护重试；相同身份只能重试原参数。另有 `task-<sha256(taskId)>.json` owner 收据保护目标身份，防止另一创建请求接管半成品或已有 Task。`task.json` 的 `contextPreparation` 区分 preparing/ready/failed。
+
+`<task-storage-root>/<taskId>/context-preparation/<contextId>/` 保存私有 `request.json`（完整来源文字、Task/revision/hash 和新要求，不保存 provider options/认证头）、成功 `context.json`（正文和 SHA-256）或通用 `failed.json`。成功结果不可变，`context-preparation/prepared.json` 原子发布当前 contextId；失败不会发布未完整结果。原生 Pi 中 `cowork-prepared-context` custom message 用 contextId 去重，后续模型上下文在压缩后仍投影该文档。它包含敏感历史，须与会话一起保护；不是全部来源附件或外部文件的备份。
+
+`run-estimates.json` 版本 1 保存 `queries`：queryId/runId、numeric 毫秒 startedAt/settledAt/endedAt、provider/model route、state、原始/修正秒数、校准样本数及 outcome。写入使用 owner lock 与临时文件原子替换，重启可恢复；只有同 Task 同 route 的非 superseded 成功样本用于几何校准。失败/取消/中断不参与，不能用估计值代替完成事实。
+
+标题沿用 `task.json` 的 `titleChange`/`titleHistory`，历史条目可有稳定 `id` 与主动查询 `queryId`；工作区分支保存 `titleFork: {parentTaskId, atEntryId, kind:"workspace", createdAt}`，切点包含该条。读取旧条目时补确定性 ID，不凭标题猜父子关系。活跃度和自动归档是读取时派生的 `activity`，不是新增删除/取消 journal；旧时间字段兼容读取，不需要搬移用户数据。使用与限制见[新任务与会话历史](task-insights.md)，HTTP 见 [Product API](product-api.md)。
 
 ## 项目经验数据
 

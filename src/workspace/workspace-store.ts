@@ -1,3 +1,10 @@
+import { randomUUID } from "node:crypto";
+import {
+  initializeTaskTitle,
+  applyTitleAction,
+  settleTaskTitle,
+  type TitleAction
+} from "../domain/task-title.js";
 import { readTemporaryWorkspace } from "./temporary-workspaces.js";
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
@@ -27,6 +34,10 @@ export type TaskMetadata = Pick<
   | "temporaryWorkspaceRoot"
   | "projectDirectory"
   | "projectCatalogPath"
+  | "executionWorkspaceRoot"
+  | "contextPreparation"
+  | "titleHistory"
+  | "titleFork"
 > & {
   completion?: Partial<TaskCompletion>;
 };
@@ -49,11 +60,17 @@ export type TaskPatch = Partial<
     | "kind"
     | "monitoring"
     | "watchRecovery"
+    | "executionWorkspaceRoot"
+    | "contextPreparation"
+    | "titleHistory"
+    | "titleFork"
+    | "lastActivityAt"
   >
 > & { completion?: Partial<TaskCompletion> };
 
 export interface TaskUpdateOptions {
   preserveUpdatedAt?: boolean;
+  titleAction?: TitleAction;
   /** Project metadata transactions can resume after a verified local writer exits. */
   recoverDeadOwner?: boolean;
 }
@@ -95,8 +112,30 @@ function segment(value: string): string {
 }
 
 async function validateTemporaryRoot(
-  value: Pick<TaskRecord, "temporaryWorkspaceRoot" | "projectDirectory" | "projectId" | "projectCatalogPath">
+  value: Pick<
+    TaskRecord,
+    | "temporaryWorkspaceRoot"
+    | "projectDirectory"
+    | "projectId"
+    | "projectCatalogPath"
+    | "executionWorkspaceRoot"
+    | "contextPreparation"
+  >
 ) {
+  if (
+    value.executionWorkspaceRoot !== undefined &&
+    (typeof value.executionWorkspaceRoot !== "string" ||
+      !isAbsolute(value.executionWorkspaceRoot) ||
+      value.executionWorkspaceRoot.includes("\0") ||
+      !value.projectId ||
+      value.temporaryWorkspaceRoot)
+  )
+    throw new Error("invalid independent execution workspace");
+  if (
+    value.contextPreparation !== undefined &&
+    !["preparing", "ready", "failed"].includes(value.contextPreparation.status)
+  )
+    throw new Error("invalid context preparation state");
   if (value.temporaryWorkspaceRoot === undefined) return;
   if (
     typeof value.temporaryWorkspaceRoot !== "string" ||
@@ -170,6 +209,7 @@ export class LocalWorkspaceStore implements WorkspaceStore {
             createdAt,
             updatedAt: createdAt,
             ...metadata,
+            titleHistory: initializeTaskTitle({ ...metadata, taskId, createdAt }),
             completion: normalizeCompletion(metadata.completion, "created")
           },
           null,
@@ -207,7 +247,7 @@ export class LocalWorkspaceStore implements WorkspaceStore {
         projectId && projectCatalogPath
           ? await (options.readProjectAssignment ?? readProjectAssignment)(projectCatalogPath, projectId)
           : undefined;
-      return {
+      return settleTaskTitle<TaskRecord>({
         taskId,
         layoutVersion: value.layoutVersion ?? 2,
         kind: value.kind === "workspace" ? "workspace" : "conversation",
@@ -230,6 +270,13 @@ export class LocalWorkspaceStore implements WorkspaceStore {
         status: value.status ?? "created",
         goal: value.goal,
         title: typeof value.title === "string" ? value.title : undefined,
+        titleChange: value.titleChange,
+        titleHistory: value.titleHistory,
+        titleFork: value.titleFork,
+        lastActivityAt: value.lastActivityAt,
+        executionWorkspaceRoot: value.executionWorkspaceRoot,
+        contextPreparation: value.contextPreparation,
+        titleRequestId: value.titleRequestId,
         pinned: value.pinned === true,
         archived: value.archived === true,
         model: value.model,
@@ -237,6 +284,7 @@ export class LocalWorkspaceStore implements WorkspaceStore {
         projectId,
         projectCatalogPath,
         projectDirectory:
+          value.executionWorkspaceRoot ??
           project?.projectDirectory ??
           (typeof value.projectDirectory === "string" ? value.projectDirectory : undefined),
         constraints: value.constraints,
@@ -249,7 +297,7 @@ export class LocalWorkspaceStore implements WorkspaceStore {
         completedAt: value.completedAt,
         completion: normalizeCompletion(value.completion, value.status),
         version: value.version ?? 1
-      };
+      });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`unknown task: ${taskId}`);
       throw error;
@@ -293,9 +341,27 @@ export class LocalWorkspaceStore implements WorkspaceStore {
       taskFile,
       async () => {
         const current = await this.readTask(taskId);
+        let titlePatch: Partial<TaskRecord> = {};
+        if (options.titleAction) {
+          titlePatch = applyTitleAction(current, options.titleAction);
+          if (!Object.keys(titlePatch).length && !Object.keys(patch).length) return current;
+        } else if (Object.hasOwn(patch, "title")) {
+          titlePatch = {
+            titleChange: undefined,
+            titleRequestId: undefined,
+            titleHistory: [
+              ...(current.titleHistory ??
+                (current.title && !current.titleChange
+                  ? [{ title: current.title, effectiveAt: current.createdAt }]
+                  : [])),
+              { id: randomUUID(), title: patch.title!, effectiveAt: now() }
+            ]
+          };
+        }
         const next: TaskRecord = {
           ...current,
           ...patch,
+          ...titlePatch,
           completion: patch.completion
             ? normalizeCompletion({ ...current.completion, ...patch.completion }, current.status)
             : current.completion,

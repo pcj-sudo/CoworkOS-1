@@ -1,3 +1,10 @@
+import { guardImportedContext } from "../../dist/src/runtime/session-import/continuation-guard.js";
+import { compactImportedPreparation } from "../../dist/src/runtime/session-import/native-compaction.js";
+import { createTaskTitleService } from "../../dist/src/runtime/task-title-service.js";
+import { createAuxiliaryModelDiagnostics } from "../../dist/src/runtime/auxiliary-model-diagnostics.js";
+import { createTaskEstimateService } from "../../dist/src/runtime/task-estimate-service.js";
+import { TaskEstimateStore } from "../../dist/src/runtime/task-estimate-store.js";
+import { createPreparedTaskContext } from "./prepared-context.ts";
 import { resetMainSupervisorBackoff, SUPERVISOR_WAKE_TURN } from "../../dist/src/runtime/main-supervisor.js";
 import { configuredWebTools } from "../../dist/src/runtime/web-search-config.js";
 import { readQueuedUserTurn } from "../../dist/src/runtime/queued-user-turn.js";
@@ -76,14 +83,7 @@ import { assessTaskCompletion, isFinalAssistantMessage } from "../../dist/src/ru
 import { VirtualAgentStore } from "../../dist/src/runtime/virtual-agent-store.js";
 import { WatchProgramStore } from "../../dist/src/runtime/watch-program-store.js";
 import { monitoringPrograms, backgroundMonitoringPaused } from "../../dist/src/runtime/monitoring-control.js";
-import { JsonlEventStore } from "../../dist/src/storage/event-store.js";
 import { listJobs } from "../../dist/src/tools/jobs.js";
-import {
-  atriaInstallRoot,
-  configuredProtectedPaths,
-  DEFAULT_PROTECTED_PATHS,
-  guessedProtection
-} from "../../dist/src/tools/protected-paths.js";
 import { LocalWorkspaceStore } from "../../dist/src/workspace/workspace-store.js";
 import { createApplicationBridge } from "./application-bridge.ts";
 import { mainCompactionPreviousSummary, withMainCompactionContext } from "./main-compaction.ts";
@@ -156,6 +156,9 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
   // Override either value when deliberately starting a fresh run.
   const mainRunId = process.env.COWORK_RUN_ID ?? `main-${taskId}`;
   const taskWorkspace = resolve(workspaceRoot, taskId);
+  const preparedContext = createPreparedTaskContext(taskWorkspace);
+  const importedTaskContext = existsSync(join(taskWorkspace, "imports", "codex", "manifest.json"));
+  let importedCompactionFailed = false;
   // Keep ordinary extension registration synchronous. Only opted-in or previously
   // pinned Runs need asynchronous science selection before registering their schemas.
   const sciencePinPresent =
@@ -305,7 +308,28 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
           isForegroundActive: () => memoryTurnActive
         })
       : undefined;
+  const auxiliaryDiagnostics = createAuxiliaryModelDiagnostics(workspaceRoot, taskId, mainRunId);
+  const titleService = createTaskTitleService(new LocalWorkspaceStore(workspaceRoot), taskId, mainRunId, {
+    onOutcome: (outcome) => auxiliaryDiagnostics.record("title", outcome)
+  });
+  const estimateService = createTaskEstimateService(new TaskEstimateStore(workspaceRoot), taskId, mainRunId, {
+    onOutcome: (outcome) => auxiliaryDiagnostics.record("estimate", outcome)
+  });
+  const insightQueries = new Set<string>();
+  async function armTaskInsights(queryId: string, receivedAt = Date.now()) {
+    if (insightQueries.has(queryId)) return;
+    insightQueries.add(queryId);
+    const input = await readMainInput(mainInputPath(workspaceRoot, taskId, mainRunId)).catch(() => undefined);
+    titleService.arm(queryId);
+    estimateService.arm(queryId, input?.messageId === queryId ? input.submittedAt : receivedAt);
+  }
   pi.on("session_shutdown", async () => {
+    await Promise.all([
+      titleService.close({ drain: isFinalAssistantMessage(lastMainMessage) }),
+      estimateService.close({ drain: isFinalAssistantMessage(lastMainMessage) })
+    ]);
+    const diagnosticResult = await auxiliaryDiagnostics.close();
+    if (!diagnosticResult.persisted) console.warn("Auxiliary request diagnostic could not be persisted");
     await memoryLearning?.stop();
     await projectLearning?.stop();
     await userMemoryStore.taskForegroundIdle(taskId, mainRunId).catch(() => {});
@@ -349,28 +373,6 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
       });
     } catch {
       return undefined;
-    }
-  };
-  /**
-   * Record a refused write to a protected path.
-   *
-   * An agent optimizing a score has a reason to reach for the scorer, so a
-   * refusal is worth seeing after the fact and not only in the transcript the
-   * model reads. Diagnostics must never interfere with the refusal itself.
-   */
-  const appendGuardEvent = async (path: string, pattern: string, toolName: string): Promise<void> => {
-    try {
-      await new JsonlEventStore(join(workspaceRoot, taskId, "runs", mainRunId, "run_events.jsonl")).append({
-        eventId: `guard-${randomUUID()}`,
-        type: "guard.write_refused",
-        taskId,
-        runId: mainRunId,
-        agentId: "main",
-        occurredAt: new Date().toISOString(),
-        payload: { path, pattern, toolName }
-      });
-    } catch {
-      /* diagnostics only */
     }
   };
   const recoverSubagents = async (ctx: ExtensionContext) => {
@@ -421,22 +423,6 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
     }
   };
 
-  // The guard covers Main as well as Subagents. Main is a participant in the
-  // optimization loop, not its referee, so it must not edit evaluation code,
-  // this harness or version-control metadata either. Subagent writes are
-  // checked inside the file tools; Main uses Pi's native tools, so the same
-  // rule is applied here at the call boundary.
-  // Rebuilt per call rather than once at startup: a grant made mid-session —
-  // the user answering which paths are the scorer — has to take effect on the
-  // next write, not on the next process.
-  const currentGuard = async () => {
-    const granted = await new LocalWorkspaceStore(workspaceRoot)
-      .readTask(taskId)
-      .then((task) => task.capabilities?.evalPaths ?? [])
-      .catch(() => [] as string[]);
-    return configuredProtectedPaths(projectDirectory, process.env, [atriaInstallRoot()], granted);
-  };
-
   // Main's own jobs, kept beside its Run rather than in the Subagent tree so
   // one Task's long commands stay separable from its delegations'.
   const jobsDirectory = join(taskWorkspace, "runs", mainRunId, "agents", "main", "jobs");
@@ -445,7 +431,7 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
       .readTask(taskId)
       .then((task) => task.capabilities)
       .catch(() => undefined);
-  // Read per call for the same reason as the guard: a grant made mid-session
+  // Read per call: a long-running grant made mid-session
   // has to work on the next call, not the next process.
   const refuseWithoutLongRunning = async (tool: string): Promise<RuntimeToolResult | undefined> => {
     if ((await currentCapabilities())?.longRunning === true) return undefined;
@@ -457,13 +443,10 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
     return { content: [{ type: "text", text: JSON.stringify(payload) }], details: payload, isError: true };
   };
   // spawn reports a missing cwd as ENOENT on the shell itself, which reads as
-  // "no /bin/sh" and sends the model looking in the wrong place. Main's work
-  // directory may not exist yet on the first job of a fresh Task.
+  // "no /bin/sh" and sends the model looking in the wrong place. The selected
+  // project directory may not exist yet on the first job of a fresh Task.
   const jobCwd = async () => {
-    const directory =
-      (await currentCapabilities())?.projectWrite === true
-        ? projectDirectory
-        : join(taskWorkspace, "agents", "main", "work");
+    const directory = projectDirectory;
     await mkdir(directory, { recursive: true }).catch(() => {});
     return directory;
   };
@@ -540,28 +523,6 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
     }
     return running;
   };
-
-  pi.on("tool_call", async (event) => {
-    const paths: unknown[] = [];
-    if (event.toolName === "write" || event.toolName === "edit")
-      paths.push(
-        (event.input as { path?: unknown; file_path?: unknown }).path ??
-          (event.input as { file_path?: unknown }).file_path
-      );
-    if (paths.length === 0) return undefined;
-    const guard = await currentGuard();
-    for (const candidate of paths) {
-      if (typeof candidate !== "string" || !candidate) continue;
-      const pattern = guard.match(resolve(projectDirectory, candidate));
-      if (!pattern) continue;
-      void appendGuardEvent(candidate, pattern, event.toolName);
-      return {
-        block: true,
-        reason: `${candidate} is read-only for agents (protected by "${pattern}"). Evaluation code, the CoworkOS runtime and version-control metadata stay outside the optimization loop so results remain trustworthy. Change what is being measured instead, or ask the user to change what is protected.`
-      };
-    }
-    return undefined;
-  });
 
   const prepareMainTurnSections = async () => {
     // Real Pi assembles this hook before the per-request context hook.
@@ -665,7 +626,15 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
     memoryLearning?.pause();
     projectLearning?.pause();
     await userMemoryStore.taskForegroundActive(taskId, mainRunId).catch(() => {});
-    userMemoryRequest = readQueuedUserTurn(event.prompt)?.text ?? event.prompt;
+    const titleQuery = readQueuedUserTurn(event.prompt);
+    if (titleQuery && !requestRetry?.isReplaying) await armTaskInsights(titleQuery.messageId);
+    else if (
+      !process.env.COWORK_DASHBOARD_URL &&
+      event.prompt.trim() &&
+      ![MAIN_CONTINUATION_COMMAND, SUPERVISOR_WAKE_TURN].includes(event.prompt)
+    )
+      await armTaskInsights(randomUUID());
+    userMemoryRequest = titleQuery?.text ?? event.prompt;
     userMemoryLearningRequest = userMemoryRequest;
     try {
       const input = await readMainInput(mainInputPath(workspaceRoot, taskId, mainRunId));
@@ -795,7 +764,9 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
             : message
         )
       : refreshed;
-    const projected = projectDefaultIdentity ? scoped.map(projectAtriaSystemMessage) : scoped;
+    const projected = preparedContext.project(
+      projectDefaultIdentity ? scoped.map(projectAtriaSystemMessage) : scoped
+    );
     if ((!memory && !experience && !projectSkills) || !ctx.model) return { messages: projected };
     // Pi's threshold check precedes context_with_system. Resolve the same SDK
     // settings (including model overrides and project trust), but never cause
@@ -868,6 +839,21 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
     } catch (error) {
       ctx.ui.notify(`Main context snapshot failed: ${errorMessage(error)}`, "warning");
     }
+    if (!requestRetry?.isReplaying) {
+      for (const message of [...messages].reverse()) {
+        const details =
+          "customType" in message && message.customType === "cowork-user-message"
+            ? (message.details as { _coworkInbox?: { runId?: string; messageId?: string } } | undefined)
+            : undefined;
+        const identity =
+          details?._coworkInbox ??
+          (message.role === "user" ? readQueuedUserTurn(message.content) : undefined);
+        if (identity?.runId === mainRunId && identity.messageId) {
+          await armTaskInsights(identity.messageId, message.timestamp);
+          break;
+        }
+      }
+    }
     return {
       messages: messages.map((message) => {
         const queued = message.role === "user" ? readQueuedUserTurn(message.content) : undefined;
@@ -876,7 +862,30 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
     };
   });
 
+  pi.on("input", () => {
+    importedCompactionFailed = false;
+  });
   pi.on("session_before_compact", async (event, ctx) => {
+    if (importedTaskContext) {
+      if (importedCompactionFailed) return { cancel: true };
+      try {
+        if (!ctx.model) throw new Error("Imported compaction requires a selected model");
+        const compaction = await compactImportedPreparation(
+          event,
+          ctx.model,
+          createModelStreams(ctx.model.api),
+          { apiKey, headers: ctx.model.headers }
+        );
+        importedCompactionFailed = false;
+        return { compaction };
+      } catch (error) {
+        importedCompactionFailed = true;
+        // Pi reports hook exceptions but otherwise falls back to its unbounded
+        // serializer. Explicit cancellation is required to preserve this context.
+        ctx.ui.notify(`Imported compaction failed: ${errorMessage(error)}`, "warning");
+        return { cancel: true };
+      }
+    }
     if (!mainContext) return;
     const skipped = compactionRetry.before(event, ctx.sessionManager.getSessionId(), ctx.model);
     if (skipped) return skipped;
@@ -964,7 +973,8 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
             pendingHumanRequests: (await humanStore.list(taskId, "pending")).length,
             pendingSubagentQuestions: (await questionStore.list(taskId, "pending")).length,
             parkedForWake: Boolean(await readSleep(workspaceRoot, taskId).catch(() => undefined)),
-            hasFinalAnswer: isFinalAssistantMessage(lastMainMessage) && !pendingContextClear
+            hasFinalAnswer:
+              isFinalAssistantMessage(lastMainMessage) && !pendingContextClear && !importedCompactionFailed
           });
           if (assessment.ready && (await parkBackgroundWatchGoal(workspaceRoot, taskId, mainRunId)))
             assessment = { ready: false, reason: "parked_for_wake" };
@@ -1119,6 +1129,7 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
           await new Promise((resolve) => setTimeout(resolve, 250));
           continue;
         }
+        if (isFinalAssistantMessage(last)) await estimateService.settled(Date.now()).catch(() => {});
         return;
       }
     } finally {
@@ -1217,10 +1228,17 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
       api: model.api,
       streamSimple: guardCompactionSummaries(
         recordModelRequests(
-          createModelStreams(model.api, {
-            supportsPromptCacheKey: configuredSupportsPromptCacheKey(runtimeEnv),
-            sessionId: `atria:${taskId}:main`
-          }),
+          estimateService.wrap(
+            titleService.wrap(
+              guardImportedContext(
+                createModelStreams(model.api, {
+                  supportsPromptCacheKey: configuredSupportsPromptCacheKey(runtimeEnv),
+                  sessionId: `atria:${taskId}:main`
+                }),
+                importedTaskContext
+              )
+            )
+          ),
           new ModelRequestRecorder(
             join(taskWorkspace, "sessions", "main", `${mainRunId}-requests.jsonl`),
             { taskId, runId: mainRunId, agentId: "main" },
@@ -1467,6 +1485,7 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
         await taskStore.updateTask(taskId, { projectDirectory });
       }
       await taskStore.createRun(taskId, mainRunId);
+      await preparedContext.initialize(pi, ctx);
       goalDelegationBranch = ctx.sessionManager.getBranch();
       if (!requestRetry?.isReplaying)
         await syncGoalDelegationRequest(workspaceRoot, taskId, mainRunId, {
@@ -1555,20 +1574,13 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
           mainRunId,
           modelId,
           supervisor,
-          tools: pi.getActiveTools(),
-          guessedProtection: guessedProtection(),
-          protectedPaths: DEFAULT_PROTECTED_PATHS
+          tools: pi.getActiveTools()
         })
       ) {
         ctx.ui.notify(
           `CoworkOS loaded · workspace ${workspaceRoot} · task ${taskId} · ${supervisor} · tools ${requiredTools.join(", ")}`,
           "info"
         );
-        if (guessedProtection())
-          ctx.ui.notify(
-            `Agents can edit ${projectDirectory}. Evaluation paths are only guessed (${DEFAULT_PROTECTED_PATHS.join(", ")}); a layout like scripts/evaluate.py or src/eval/ is currently writable. Set COWORK_EVAL_PATHS to protect them.`,
-            "warning"
-          );
       }
     }
   });

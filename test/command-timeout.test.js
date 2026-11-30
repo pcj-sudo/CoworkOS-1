@@ -379,7 +379,16 @@ test("a foreground command that cannot start remains an explicit tool error", as
   const result = await tools.get("run_command").execute({ command: "atria-nonexistent-command" });
   assert.equal(result.failed, true);
   assert.equal(result.isError, true);
-  assert.equal(result.exitCode, 1);
+  assert.equal(result.exitCode, process.platform === "win32" ? 1 : 127);
   assert.equal(result.timedOut, undefined);
-  assert.match(result.stderr, /ENOENT/);
+  assert.match(result.stderr, /atria-nonexistent-command/);
+  // Explicit argv retains the direct-spawn ENOENT diagnostic.
+  const direct = await tools.get("run_command").execute({
+    command: "atria-nonexistent-command",
+    args: ["argument"]
+  });
+  assert.equal(direct.failed, true);
+  assert.equal(direct.isError, true);
+  assert.equal(direct.exitCode, 1);
+  assert.match(direct.stderr, /ENOENT/);
 });

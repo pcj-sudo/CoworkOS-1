@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { ResourceFiles } from "../dist/src/applications/resource-files.js";
 
 test(
@@ -32,6 +33,8 @@ test(
     let phase = "edit";
     let resourceId;
     const model = await modelProtocolFixture("openai-completions", (request) => {
+      const auxiliary = auxiliaryRequestReply(request);
+      if (auxiliary) return auxiliary;
       const requests = seen[phase];
       const step = requests.length;
       requests.push(request);

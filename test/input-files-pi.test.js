@@ -1,3 +1,5 @@
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
+import { protocolStream } from "./model-protocol-fixture.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
@@ -35,6 +37,12 @@ test(
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const request = JSON.parse(raw);
+      const auxiliary = auxiliaryRequestReply(request);
+      if (auxiliary) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(protocolStream("openai-completions", auxiliary));
+        return;
+      }
       const step = ++requests;
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (delta, finish_reason = null) =>

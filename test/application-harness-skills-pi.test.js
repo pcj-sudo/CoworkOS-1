@@ -10,6 +10,7 @@ import { CoordinatorRuntime } from "../dist/src/runtime/coordinator-runtime.js";
 import { DurableScheduler } from "../dist/src/runtime/scheduler.js";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { RUN_ESTIMATE_INSTRUCTION } from "../dist/src/domain/run-estimate.js";
 
 const messageText = (message) =>
   typeof message.content === "string"
@@ -92,6 +93,11 @@ test(
       recovering = false;
     const boundary = { name: "read", arguments: { path: join(project, "boundary.txt") } };
     const provider = await modelProtocolFixture("openai-completions", async (body) => {
+      const last = body.messages.at(-1);
+      const instruction = last && messageText(last);
+      if (last?.role === "user" && instruction === RUN_ESTIMATE_INSTRUCTION) return { text: "10" };
+      if (last?.role === "user" && instruction.startsWith("为本会话判断当前任务标题。"))
+        return { text: "NA" };
       try {
         const system = body.messages
           .filter((message) => ["system", "developer"].includes(message.role))

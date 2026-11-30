@@ -1,3 +1,9 @@
+import { createSessionImportRoutes } from "./session-import-routes.js";
+import type { createSessionImportUpgradeService } from "./session-import-upgrade-service.js";
+import { readTaskTitleLineage } from "../runtime/task-lineage.js";
+import type { TaskCreationService } from "./task-creation-service.js";
+import type { createTaskCompactionService } from "./task-compaction-service.js";
+import { parseTaskCreationRequest } from "./task-creation-routes.js";
 import { MainMessageEditConflict, type EditTextFile } from "../runtime/main-message-edit.js";
 import {
   selectedComponentDirectory,
@@ -52,6 +58,9 @@ import { normalizeReasoningEffort } from "../runtime/runtime-settings.js";
 type WorkspaceDirectory = ReturnType<typeof createWorkspaceDirectory>;
 type RunService = ReturnType<typeof createDashboardRunService>;
 export interface DashboardRoutePorts {
+  taskCreation?: TaskCreationService;
+  sessionImportUpgrade?: ReturnType<typeof createSessionImportUpgradeService>;
+  taskCompaction?: ReturnType<typeof createTaskCompactionService>;
   userMemory?: UserMemoryStore;
   projectExperienceStore?: (projectId: string) => Promise<ProjectExperienceStore | undefined>;
   watchers?: ReturnType<typeof createWatchService>;
@@ -137,9 +146,11 @@ export function createDashboardHandler(
     taskListItem,
     appendRunEvent
   } = ports;
+  const handleSessionImportRequest = createSessionImportRoutes(ports);
   return async (request, response) => {
     try {
       const url = localRequestUrl(request, dashboardUrl);
+      if (await handleSessionImportRequest(request, response, url)) return;
       // Bind desktop request epochs before any awaited router can cross a
       // stop/revoke/resume boundary while this request is still being admitted.
       if (await handleComputerRequest(request, response, url, ports.computer, locateTask)) return;
@@ -462,6 +473,22 @@ export function createDashboardHandler(
         if (!goal) throw new Error("goal must not be empty");
         const requested = typeof body.taskId === "string" ? body.taskId : id("task");
         if (!/^[a-zA-Z0-9._-]+$/.test(requested)) throw new Error("unsafe task id");
+        if (body.advanced !== undefined) {
+          if (!ports.taskCreation) throw new HttpError(503, "高级任务创建暂不可用");
+          if (
+            body.temporary === true ||
+            body.temporaryWorkspaceRoot !== undefined ||
+            body.workspaceRoot !== undefined ||
+            body.projectDirectory !== undefined
+          )
+            throw new HttpError(400, "高级任务创建需要项目归属，不能覆盖工作目录");
+          sendJson(
+            response,
+            201,
+            await ports.taskCreation.create(parseTaskCreationRequest({ ...body, taskId: requested, goal }))
+          );
+          return;
+        }
         if (body.temporary === true || body.projectId === null) {
           if (
             body.workspaceRoot !== undefined ||
@@ -505,6 +532,61 @@ export function createDashboardHandler(
         await taskStore.createTask(requested, { goal: goal.slice(0, 4_000) });
         const location = await locateTask(requested);
         sendJson(response, 201, taskListItem(location));
+        return;
+      }
+      const importUpgradeMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/import-upgrade$/);
+      if (importUpgradeMatch && (request.method === "GET" || request.method === "POST")) {
+        if (!ports.sessionImportUpgrade) throw new HttpError(503, "导入记录升级暂不可用");
+        const taskId = decodeURIComponent(importUpgradeMatch[1]);
+        if (request.method === "GET") {
+          sendJson(response, 200, await ports.sessionImportUpgrade.inspect(taskId));
+        } else {
+          const body = await readJsonBody(request);
+          const fields = [
+            "requestId",
+            "expectedSessionFile",
+            "expectedSessionSha256",
+            "expectedManifestSha256"
+          ];
+          if (
+            Object.keys(body).some((key) => !fields.includes(key)) ||
+            fields.some((key) => typeof body[key] !== "string")
+          )
+            throw new HttpError(400, "导入升级需要完整的选定会话与档案校验值");
+          sendJson(
+            response,
+            200,
+            await ports.sessionImportUpgrade.upgrade(taskId, {
+              requestId: body.requestId as string,
+              expectedSessionFile: body.expectedSessionFile as string,
+              expectedSessionSha256: body.expectedSessionSha256 as string,
+              expectedManifestSha256: body.expectedManifestSha256 as string
+            })
+          );
+        }
+        return;
+      }
+      const compactCopyMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/compact-copy$/);
+      if (request.method === "POST" && compactCopyMatch) {
+        if (!ports.taskCompaction) throw new HttpError(503, "压缩副本创建暂不可用");
+        const body = await readJsonBody(request);
+        if (
+          body.confirmLossy !== true ||
+          typeof body.taskId !== "string" ||
+          typeof body.requestId !== "string"
+        )
+          throw new HttpError(400, "创建压缩副本需要明确确认及稳定请求身份");
+        if (Object.keys(body).some((key) => !["taskId", "requestId", "confirmLossy"].includes(key)))
+          throw new HttpError(400, "压缩副本参数不支持覆盖模型或工作目录");
+        sendJson(
+          response,
+          201,
+          await ports.taskCompaction.create(decodeURIComponent(compactCopyMatch[1]), {
+            taskId: body.taskId,
+            requestId: body.requestId,
+            confirmLossy: true
+          })
+        );
         return;
       }
       const streamMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/stream$/);
@@ -622,6 +704,21 @@ export function createDashboardHandler(
               ...(thinkingLevel ? { thinkingLevel } : {})
             }
           )
+        );
+        return;
+      }
+      const titleHistoryMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/title-history$/);
+      if (request.method === "GET" && titleHistoryMatch) {
+        const taskId = decodeURIComponent(titleHistoryMatch[1]);
+        await locateTask(taskId);
+        const payload = await globalTaskPayload();
+        sendJson(
+          response,
+          200,
+          await readTaskTitleLineage(taskId, {
+            accessibleTaskIds: payload.tasks.map((task) => task.taskId),
+            load: async (id) => (await locateTask(id)).task
+          })
         );
         return;
       }
@@ -808,6 +905,24 @@ export function createDashboardHandler(
       if (request.method === "PATCH") {
         const body = await readJsonBody(request);
         const location = await locateTask(taskId);
+        if (body.undoTitleChange !== undefined) {
+          if (
+            typeof body.undoTitleChange !== "string" ||
+            !body.undoTitleChange ||
+            Object.keys(body).length !== 1
+          )
+            throw new Error("无效的标题撤回请求");
+          const task = await location.store.updateTask(
+            taskId,
+            {},
+            {
+              preserveUpdatedAt: true,
+              titleAction: { kind: "undo", changeId: body.undoTitleChange }
+            }
+          );
+          sendJson(response, 200, taskListItem({ ...location, task }));
+          return;
+        }
         const patch: { title?: string; pinned?: boolean; archived?: boolean } = {};
         if (body.title !== undefined) {
           if (

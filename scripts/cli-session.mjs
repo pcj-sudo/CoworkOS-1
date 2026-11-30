@@ -1,3 +1,5 @@
+import { readMainSessionSelection } from "../dist/src/runtime/main-session-selection.js";
+import { readMessageVersions } from "../dist/src/runtime/main-message-edit.js";
 import { readFile, realpath, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -165,14 +167,25 @@ export async function resolveCliSession({
     env.ATRIA_CODING_AGENT_SESSION_DIR ??
     SettingsManager.create(project, agentDir, { projectTrusted: false }).getSessionDir();
   // Pi's documented project-local profile layout; pass it explicitly to both discovery and launch.
-  const sessionDirectory = explicitDirectory
+  let sessionDirectory = explicitDirectory
     ? pathArg(explicitDirectory, project)
     : join(agentDir, "sessions", `--${project.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`);
   const selected = optionValue(options, "--session");
   const exactId = optionValue(options, "--session-id");
   if (options.includes("--fork")) return { sessionDirectory };
   let sessionPath;
-  if (!selected && (options.includes("--resume") || options.includes("-r"))) {
+  let managedTaskSelection = false;
+  if (explicitTaskId && !selected && !exactId && !options.includes("--resume") && !options.includes("-r")) {
+    const managed = await readMainSessionSelection(workspaceRoot, explicitTaskId);
+    const legacy = managed ? undefined : await readMessageVersions(workspaceRoot, explicitTaskId);
+    const selection = managed ?? legacy;
+    if (selection) {
+      sessionPath = selection.sessionFile;
+      sessionDirectory = dirname(sessionPath);
+      managedTaskSelection = true;
+    }
+  }
+  if (!sessionPath && !selected && (options.includes("--resume") || options.includes("-r"))) {
     const local = await localProjectSessions(project, sessionDirectory);
     const global = explicitDirectory
       ? await SessionManager.listAll(sessionDirectory)
@@ -243,6 +256,7 @@ export async function resolveCliSession({
         throw error;
       });
     if (
+      !managedTaskSelection &&
       explicitTask?.projectDirectory &&
       (await canonical(explicitTask.projectDirectory)) !== selectedProject &&
       !(explicitTask.projectId && explicitTask.projectCatalogPath && binding?.taskId === explicitTaskId)
@@ -264,7 +278,10 @@ export async function resolveCliSession({
     : undefined;
   return {
     taskId,
-    projectDirectory: task?.projectId && task.projectCatalogPath ? task.projectDirectory : selectedProject,
+    projectDirectory:
+      managedTaskSelection || (task?.projectId && task.projectCatalogPath)
+        ? (task?.projectDirectory ?? selectedProject)
+        : selectedProject,
     sessionPath,
     sessionId: session.getSessionId(),
     sessionDirectory: selectedDirectory

@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 import { protocolStream } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 for (const api of ["openai-completions", "openai-responses"]) {
   for (const enabled of [false, true]) {
@@ -26,7 +27,13 @@ for (const api of ["openai-completions", "openai-responses"]) {
         const server = createServer(async (req, res) => {
           let raw = "";
           for await (const chunk of req) raw += chunk;
-          requests.push(JSON.parse(raw));
+          const body = JSON.parse(raw);
+          const auxiliary = auxiliaryRequestReply(body);
+          if (auxiliary) {
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            return res.end(protocolStream(api, auxiliary));
+          }
+          requests.push(body);
           const reported = requests.length > 1;
           const usage =
             api === "openai-completions"

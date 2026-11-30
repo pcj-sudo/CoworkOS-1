@@ -111,17 +111,17 @@ export function createImageTools(options: ImageReaderOptions) {
       requestedRoot = task ? options.taskDirectory : options.rootDirectory;
     if (!requestedRoot) throw new Error("Shared Task image scope is unavailable");
     const root = await realpath(requestedRoot);
-    let selectedPath = pathInput;
-    if (isAbsolute(pathInput)) {
-      const canonical = await realpath(pathInput).catch(() => {
-        throw new Error("Image path must be relative or an existing absolute file inside its allowed root");
-      });
-      if (!containsFilePath(root, canonical)) throw new Error("Image path escapes its allowed root");
-      selectedPath = relative(root, canonical);
-    }
     let path: string;
-    if (!task && options.resolveWorkPath) path = await options.resolveWorkPath(selectedPath);
+    if (!task && options.resolveWorkPath) path = await options.resolveWorkPath(pathInput);
     else {
+      let selectedPath = pathInput;
+      if (isAbsolute(pathInput)) {
+        const canonical = await realpath(pathInput).catch(() => {
+          throw new Error("Image path must be relative or an existing absolute file inside its allowed root");
+        });
+        if (!containsFilePath(root, canonical)) throw new Error("Image path escapes its allowed root");
+        selectedPath = relative(root, canonical);
+      }
       path = await realpath(resolve(root, selectedPath));
       if (!containsFilePath(root, path)) throw new Error("Image path escapes its allowed root");
     }

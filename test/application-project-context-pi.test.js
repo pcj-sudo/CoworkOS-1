@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
 import { ResourceFiles } from "../dist/src/applications/resource-files.js";
+import { RUN_ESTIMATE_INSTRUCTION } from "../dist/src/domain/run-estimate.js";
 
 test(
   "real Pi creates and reads a first PPT in the conversation project, then restores its tools after restart",
@@ -25,6 +26,14 @@ test(
     let phase = "create",
       resourceId;
     const model = await modelProtocolFixture("openai-completions", (request) => {
+      const last = request.messages.at(-1);
+      const instruction =
+        typeof last?.content === "string"
+          ? last.content
+          : (last?.content ?? []).map((part) => part.text ?? "").join("");
+      if (last?.role === "user" && instruction === RUN_ESTIMATE_INSTRUCTION) return { text: "10" };
+      if (last?.role === "user" && instruction.startsWith("为本会话判断当前任务标题。"))
+        return { text: "NA" };
       const step = seen[phase].length;
       seen[phase].push(request);
       try {

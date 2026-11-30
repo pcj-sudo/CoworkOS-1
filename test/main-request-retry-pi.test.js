@@ -1,3 +1,4 @@
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { readFixtureRequestBody } from "./http-request-body-fixture.mjs";
 import assert from "node:assert/strict";
 import { getCurrentTools } from "@earendil-works/pi-ai";
@@ -22,10 +23,18 @@ async function fixture(t, api, handle) {
       return response.end(JSON.stringify({ data: [{ id: "original-model" }] }));
     }
     const raw = await readFixtureRequestBody(request);
+    const body = JSON.parse(raw);
+    const auxiliary = auxiliaryRequestReply(body);
+    if (auxiliary)
+      return answer(
+        response,
+        request.url.endsWith("/responses") ? "openai-responses" : "openai-completions",
+        auxiliary
+      );
     const snapshot = await readModelRequestRetry(
       modelRequestRetryPath(dashboard.workspaceRoot, "retry-task")
     );
-    received.push({ raw, path: request.url, body: JSON.parse(raw), snapshot });
+    received.push({ raw, path: request.url, body, snapshot });
     await handle({ response, received, dashboard });
   });
   provider.listen(0, "127.0.0.1");

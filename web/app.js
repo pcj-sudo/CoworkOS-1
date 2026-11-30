@@ -1,6 +1,15 @@
+import {
+  createTaskCreationOptions,
+  assertTaskCreationReady
+} from "./assets/controllers/task-creation-options.js";
+import { createTaskLineageController } from "./assets/controllers/task-lineage-controller.js";
+import { createTaskCompactionController } from "./assets/controllers/task-compaction-controller.js";
+import { createSessionImportController } from "./assets/controllers/session-import-controller.js";
 import { ui, localizeShell } from "./assets/ui/language.js";
 import { installLanguageSettings } from "./assets/controllers/language-settings.js";
 import { createCoalescedRead } from "./assets/controllers/coalesced-read.js";
+import { createTaskViewCache, detailViewSignature } from "./assets/controllers/task-view-cache.js";
+import { eventsAfterSnapshot } from "./assets/controllers/runtime-cursor.js";
 import { createGoalController } from "./assets/controllers/goal-controller.js";
 import { createWatchController } from "./assets/controllers/watch-controller.js";
 import { createMessageEditController } from "./assets/controllers/message-edit.js";
@@ -102,7 +111,10 @@ let detailRequestSequence = 0;
 let listRequestSequence = 0;
 let latestListRead;
 const catalogReads = createCoalescedRead((_key, options) => refreshState(options));
-const detailReads = createCoalescedRead(readDetail);
+const taskViews = createTaskViewCache();
+const detailReads = createCoalescedRead((navigation, options) =>
+  readDetail(navigation.taskId, { ...options, navigation })
+);
 let renderedDetailSignature;
 let renderedEmpty = false;
 const navigationHistory = [];
@@ -120,6 +132,56 @@ try {
   draftStorage = window.localStorage;
 } catch {
   /* storage may be disabled */
+}
+const creationParents = new Map();
+const creationRequests = new Map();
+function advancedCreationRequest(identity, signature) {
+  const storageKey = `cowork.taskCreationRequest:${identity}`;
+  let record = creationRequests.get(identity);
+  try {
+    record ||= JSON.parse(draftStorage?.getItem(storageKey) || "null");
+  } catch {
+    /* Optional persistence. */
+  }
+  if (record?.signature !== signature || typeof record?.taskId !== "string")
+    record = { signature, taskId: `task-${crypto.randomUUID()}` };
+  creationRequests.set(identity, record);
+  try {
+    draftStorage?.setItem(storageKey, JSON.stringify(record));
+  } catch {
+    /* Retain in memory. */
+  }
+  return record.taskId;
+}
+function readCreationParent(key) {
+  try {
+    return draftStorage?.getItem(`cowork.taskCreationParent:${key}`) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+const creationDraftGenerations = new Map();
+function creationDraftKey() {
+  const key = composerSession.currentKey;
+  const generation = composerSession.currentDraftIdentity;
+  if (!creationDraftGenerations.has(key)) creationDraftGenerations.set(key, generation);
+  return creationDraftGenerations.get(key) === generation ? key : `${key}:draft:${generation}`;
+}
+const creationOptions = createTaskCreationOptions({ storage: draftStorage });
+creationOptions.mount($("#task-creation-options"));
+const taskLineage = createTaskLineageController({ api, getSelectedTaskId: () => state.selected });
+taskLineage.mount($("#topbar-task"));
+function syncTaskInsights() {
+  taskLineage.sync();
+  taskCompaction.sync();
+  creationOptions.updateSources({
+    projectId: state.selectedProjectId ?? null,
+    taskId: state.selected,
+    draftKey: creationDraftKey(),
+    parentTaskId: creationParents.get(creationDraftKey()) || readCreationParent(creationDraftKey()),
+    tasks: state.tasks,
+    visible: !state.selected
+  });
 }
 const conversationReadState = createConversationReadState(draftStorage);
 let initialConversationTaskId = conversationTaskId(location.href);
@@ -318,6 +380,20 @@ const {
   bindOutputActions,
   closeOutputMenu
 } = artifacts;
+const taskCompaction = createTaskCompactionController({
+  api,
+  getSelectedTaskId: () => state.selected,
+  showToast,
+  onCreated: async (task, sourceId) => {
+    try {
+      await refresh();
+      if (state.selected === sourceId) selectConversation(task.taskId);
+    } catch {
+      // Creation is already committed; a list/navigation failure must not create another copy.
+      showToast(ui("压缩副本已创建，请刷新列表查看"));
+    }
+  }
+});
 const conversationView = createConversationView({
   state,
   $,
@@ -326,6 +402,7 @@ const conversationView = createConversationView({
   openArtifact,
   openSettings: () => modelSettings.open(),
   retry: (taskId) => void retryFailedRequest(taskId),
+  compactCopy: (taskId) => taskCompaction.open(taskId),
   messageEdit,
   edit: (taskId, target) => messageEdit.begin(taskId, target)
 });
@@ -674,18 +751,17 @@ async function refreshState({ poll = false, isCurrent = () => true } = {}) {
   }
 }
 
-function detailViewSignature(detail) {
-  const { elapsedMs: _elapsed, observedAt: _observed, ...statistics } = detail.statistics || {};
-  return JSON.stringify({ ...detail, statistics });
-}
-
 function loadDetail(taskId, options) {
+  if (state.selected !== taskId) return Promise.resolve();
+  const navigation = taskViews.enter(taskId);
   if (state.selected === taskId) {
     composerSession.activate(taskId);
     if (state.detail?.task?.taskId !== taskId) {
       const task = state.tasks.find((item) => item.taskId === taskId) || { taskId };
       projectController.selectTask(task);
-      state.detail = { task, messages: [] };
+      taskViews.remember(state.detail, $("#conversation").scrollTop);
+      const cached = taskViews.restore(taskId);
+      state.detail = cached?.detail || { task, messages: [], loading: true };
       state.model =
         state.modelByTask.get(taskId) ||
         (state.connectionProfileId ? state.defaultModel : task.model) ||
@@ -697,17 +773,24 @@ function loadDetail(taskId, options) {
       state.thinkingLevel = state.thinkingLevelByTask.get(taskId) ?? null;
       setThinkingLabel(state.thinkingLevel);
       renderAll();
+      if (cached) $("#conversation").scrollTop = cached.scrollTop;
     }
   }
-  return detailReads(taskId, options);
+  return detailReads(navigation, options);
 }
 
-async function readDetail(taskId, { poll = false, isCurrent = () => true } = {}) {
-  if (state.selected !== taskId) return;
+async function readDetail(taskId, { poll = false, isCurrent = () => true, navigation } = {}) {
+  if (state.selected !== taskId || !taskViews.current(navigation)) return;
   const requestSequence = ++detailRequestSequence;
   try {
     const detail = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
-    if (!isCurrent() || state.selected !== taskId || requestSequence !== detailRequestSequence) return;
+    if (
+      !isCurrent() ||
+      !taskViews.current(navigation) ||
+      state.selected !== taskId ||
+      requestSequence !== detailRequestSequence
+    )
+      return;
     if (state.viewerTaskId !== taskId) {
       state.viewerTaskId = taskId;
       state.openFiles = [];
@@ -717,7 +800,10 @@ async function readDetail(taskId, { poll = false, isCurrent = () => true } = {})
     }
     if (state.detail?.task?.taskId === taskId) {
       if (state.detail.conversationVersion === detail.conversationVersion)
-        detail.runtimeEvents = mergeRuntimeEvents(detail.runtimeEvents, state.detail.runtimeEvents);
+        detail.runtimeEvents = mergeRuntimeEvents(
+          detail.runtimeEvents,
+          eventsAfterSnapshot(detail, state.detail.runtimeEvents)
+        );
       else connection.close();
     }
     connection.remember(taskId, detail.runtimeEvents);
@@ -735,7 +821,13 @@ async function readDetail(taskId, { poll = false, isCurrent = () => true } = {})
       state.thinkingLevel = state.thinkingLevelByTask.get(taskId) ?? null;
       setThinkingLabel(state.thinkingLevel);
     }
-    state.workspacePath = detail.storageRoot || detail.task?.storageRoot || state.workspaceRoot || null;
+    state.workspacePath =
+      detail.executionWorkspaceRoot ||
+      detail.task?.executionWorkspaceRoot ||
+      detail.storageRoot ||
+      detail.task?.storageRoot ||
+      state.workspaceRoot ||
+      null;
     state.workspaceLabel = workspaceDisplayName(state.workspacePath);
     const savedUsers = (detail.messages || []).filter((message) => message.role === "user").length;
     const localCount = state.localMessages.length;
@@ -753,7 +845,12 @@ async function readDetail(taskId, { poll = false, isCurrent = () => true } = {})
     )
       renderAll();
   } catch (error) {
-    if (isCurrent() && state.selected === taskId && requestSequence === detailRequestSequence)
+    if (
+      isCurrent() &&
+      taskViews.current(navigation) &&
+      state.selected === taskId &&
+      requestSequence === detailRequestSequence
+    )
       showToast(ui`Task 加载失败：${error.message}`);
   }
 }
@@ -771,6 +868,7 @@ function renderConversationList() {
   }
   syncNavigationHistory();
   projectController.render();
+  syncTaskInsights();
 }
 
 function selectConversation(taskId) {
@@ -786,9 +884,9 @@ function selectConversation(taskId) {
   state.artifactCache.clear();
   state.viewerTaskId = null;
   state.localMessages = [];
-  connectEventStream(taskId);
   renderConversationList();
   void loadDetail(taskId);
+  connectEventStream(taskId);
   void enterConversation(taskId);
 }
 
@@ -804,9 +902,9 @@ const selectGoalTask = async (taskId) => {
   state.artifactDrawerOpen = false;
   state.openFiles = [];
   state.artifactCache.clear();
-  connectEventStream(taskId);
   renderConversationList();
   const loading = loadDetail(taskId);
+  connectEventStream(taskId);
   // loadDetail activates this task's composer synchronously. Reserve navigation
   // before yielding so an earlier tab's pending activation cannot select it back.
   const navigation = workbenchController.captureNavigation();
@@ -814,6 +912,24 @@ const selectGoalTask = async (taskId) => {
   if (state.selected !== taskId || !navigation.current()) return;
   await activateConversationTab(taskId, navigation);
 };
+createSessionImportController({
+  api,
+  getContext: () => ({
+    projects: state.projects,
+    projectId: projectController.currentProject()?.projectId,
+    workspaceRoot: state.workspaceRoot,
+    model: state.model || state.defaultModel,
+    models: state.models
+  }),
+  refresh,
+  onImportStart: () => {
+    // Keep an empty composer empty until the user explicitly opens an imported Task.
+    if (!state.selected) state.composingNew = true;
+  },
+  openTask: selectGoalTask,
+  trigger: $("#session-import-open")
+});
+
 const watchView = createWatchController({ api, state, refresh, selectTask: selectGoalTask });
 const goalView = createGoalController({
   api,
@@ -825,6 +941,7 @@ const goalView = createGoalController({
 });
 
 function renderAll() {
+  syncTaskInsights();
   renderedEmpty = false;
   computerUse.syncTask();
   const detail = state.detail || {};
@@ -1134,6 +1251,7 @@ function renderRightPanel() {
 }
 
 function renderEmpty() {
+  syncTaskInsights();
   renderedEmpty = true;
   renderedDetailSignature = undefined;
   computerUse.syncTask();
@@ -1192,6 +1310,9 @@ function truncate(value, length) {
 function beginNewConversation(projectId, applicationWorkspace) {
   if (!state.projectsLoaded) return false;
   sessionMenu.close();
+  const parentTask = state.selected
+    ? state.tasks.find((task) => task.taskId === state.selected) || state.detail?.task
+    : null;
   const project =
     typeof projectId === "string"
       ? projectController.select(projectId)
@@ -1207,8 +1328,19 @@ function beginNewConversation(projectId, applicationWorkspace) {
       state.selected === null &&
       composerSession.currentKey === `new:${encodeURIComponent(project?.projectId ?? "")}`
   });
+  if (parentTask && parentTask.projectId === project?.projectId) {
+    const key = creationDraftKey();
+    creationParents.set(key, parentTask.taskId);
+    try {
+      draftStorage?.setItem(`cowork.taskCreationParent:${key}`, parentTask.taskId);
+    } catch {
+      /* Optional persistence. */
+    }
+  }
   document.body.classList.remove("sidebar-mobile-open");
   connection.close();
+  taskViews.remember(state.detail, $("#conversation").scrollTop);
+  taskViews.enter(null);
   state.selected = null;
   state.detail = null;
   state.composingNew = true;
@@ -1781,6 +1913,10 @@ async function createTask(goal, workspaceRoot, submission, projectId) {
   if (projectId && !sourceProject) throw new Error(ui("目标项目已不可用，请重新选择项目"));
   const creationKey = JSON.stringify([sourceProject?.projectId ?? null, sourceToken, sourceNavigation]);
   if (creatingTasks.has(creationKey)) return creatingTasks.get(creationKey);
+  syncTaskInsights();
+  const advanced = !sourceTask ? creationOptions.getOptions() : undefined;
+  const optionsIdentity = creationOptions.captureIdentity();
+  creationOptions.setBusy(true, optionsIdentity);
   composerSession.save();
   const creation = createTaskFromDraft(
     goal,
@@ -1791,12 +1927,25 @@ async function createTask(goal, workspaceRoot, submission, projectId) {
     sourceNavigation,
     sourceProject?.projectId ?? null,
     submission,
-    sourceProject ? undefined : workspaceRoot
+    sourceProject ? undefined : workspaceRoot,
+    advanced,
+    advanced
+      ? advancedCreationRequest(optionsIdentity, JSON.stringify([goal, sourceProject?.projectId, advanced]))
+      : undefined
   );
   creatingTasks.set(creationKey, creation);
   try {
-    return await creation;
+    const taskId = await creation;
+    creationOptions.reset(optionsIdentity);
+    creationRequests.delete(optionsIdentity);
+    try {
+      draftStorage?.removeItem(`cowork.taskCreationRequest:${optionsIdentity}`);
+    } catch {
+      /* Optional persistence. */
+    }
+    return taskId;
   } finally {
+    creationOptions.setBusy(false, optionsIdentity);
     if (creatingTasks.get(creationKey) === creation) creatingTasks.delete(creationKey);
     composerSession.release(sourceToken);
   }
@@ -1811,10 +1960,18 @@ async function createTaskFromDraft(
   sourceNavigation,
   projectId,
   submission,
-  temporaryWorkspaceRoot
+  temporaryWorkspaceRoot,
+  advanced,
+  requestId
 ) {
-  const taskId = `task-${crypto.randomUUID()}`;
-  const body = { taskId, goal, projectId, ...(temporaryWorkspaceRoot ? { temporaryWorkspaceRoot } : {}) };
+  const taskId = requestId || `task-${crypto.randomUUID()}`;
+  const body = {
+    taskId,
+    goal,
+    projectId,
+    ...(temporaryWorkspaceRoot ? { temporaryWorkspaceRoot } : {}),
+    ...(advanced ? { advanced, requestId } : {})
+  };
   // A catalog poll may expose the committed Task before this POST returns.
   if (submission) associateSubmission(submission, taskId);
   const task = await api("/api/tasks", {
@@ -1822,6 +1979,7 @@ async function createTaskFromDraft(
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body)
   });
+  assertTaskCreationReady(task, advanced);
   if (submission && task.taskId !== taskId) associateSubmission(submission, task.taskId);
   const foreground =
     state.selected === sourceTask &&
@@ -1854,7 +2012,7 @@ async function createTaskFromDraft(
   // owner would select the old conversation while opening the new one's tab.
   void workbenchController.host?.showConversation();
   void enterConversation(task.taskId);
-  state.workspacePath = task.storageRoot || state.workspaceRoot;
+  state.workspacePath = task.executionWorkspaceRoot || task.storageRoot || state.workspaceRoot;
   renderConversationList();
   // Clear the previous conversation's application binding immediately. Reading
   // the global strip must not hold up this conversation's first message.

@@ -6,6 +6,8 @@ import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
+import { protocolStream } from "./model-protocol-fixture.mjs";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 
 test(
@@ -28,6 +30,11 @@ test(
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const request = JSON.parse(raw);
+      const auxiliary = auxiliaryRequestReply(request);
+      if (auxiliary) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        return res.end(protocolStream("openai-completions", auxiliary));
+      }
       const step = ++requests;
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (delta, finish_reason = null) =>

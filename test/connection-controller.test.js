@@ -12,9 +12,13 @@ function fixture(t, read, tabs = [], hidden = false) {
   const host = { openTabs: tabs, handleEvent: (event) => events.push(event) };
   const state = { selected: null, tasks: [] };
   const detailReads = [];
+  const detailOptions = [];
   const controller = createConnectionController({
     state,
-    loadDetail: (id) => detailReads.push(id),
+    loadDetail: (id, options) => {
+      detailReads.push(id);
+      detailOptions.push(options);
+    },
     getWorkbench: () => host,
     readApplicationRevisions: read,
     refreshWorkbench: () => {
@@ -31,6 +35,7 @@ function fixture(t, read, tabs = [], hidden = false) {
     controller,
     state,
     detailReads,
+    detailOptions,
     host,
     events,
     document,
@@ -211,6 +216,38 @@ test("only the selected open SSE connection slows fallback polling, and disconne
   streams[2].onopen();
   f.controller.close();
   assert.equal(f.controller.isStreaming("b"), false);
+});
+
+test("snapshot cursor resumes only its run and SSE refresh remains soft", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(t);
+  const previousSource = globalThis.EventSource;
+  const streams = [];
+  globalThis.EventSource = window.EventSource = class {
+    constructor(url) {
+      this.url = url;
+      streams.push(this);
+    }
+    close() {}
+  };
+  t.after(() => {
+    globalThis.EventSource = previousSource;
+  });
+  f.state.selected = "a";
+  f.state.detail = {
+    task: { taskId: "a", status: "running", activeRunId: "run-a" },
+    runtimeCursor: { runId: "run-a", index: 42 }
+  };
+  f.controller.connect("a");
+  assert.equal(streams[0].url, "/api/tasks/a/stream?after=42&afterRun=run-a");
+  streams[0].onmessage({ data: JSON.stringify({ type: "task.updated", eventId: "update" }) });
+  t.mock.timers.tick(120);
+  assert.deepEqual(f.detailReads, ["a"]);
+  assert.deepEqual(f.detailOptions, [{ soft: true }]);
+  f.controller.close();
+  f.state.detail.task.activeRunId = "run-b";
+  f.controller.connect("a");
+  assert.equal(streams[1].url, "/api/tasks/a/stream");
 });
 
 test("page restoration bypasses a warmed revision backoff", async (t) => {

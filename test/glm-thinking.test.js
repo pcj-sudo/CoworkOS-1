@@ -1,3 +1,4 @@
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
@@ -121,7 +122,17 @@ test("queued GLM format survives recovery with different caller settings", async
 });
 
 test("real Main launcher sends the connection's GLM format", { timeout: 45000 }, async (t) => {
-  const fixture = await modelProtocolFixture("openai-completions", () => ({ text: "GLM format confirmed." }));
+  const mainRequests = [];
+  const auxiliaryRequests = [];
+  const fixture = await modelProtocolFixture("openai-completions", (body) => {
+    const auxiliary = auxiliaryRequestReply(body);
+    if (auxiliary) {
+      auxiliaryRequests.push(body);
+      return auxiliary;
+    }
+    mainRequests.push(body);
+    return { text: "GLM format confirmed." };
+  });
   t.after(() => fixture.close());
   const root = await mkdtemp(join(tmpdir(), "atria-thinking-main-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -165,6 +176,12 @@ test("real Main launcher sends the connection's GLM format", { timeout: 45000 },
   pending.child.stdin.end();
   const { stdout, stderr } = await pending;
   assert.ok(stdout.includes("GLM format confirmed."), stderr);
-  assert.deepEqual(fixture.requests[0].body.thinking, { type: "enabled", clear_thinking: false });
-  assert.equal(fixture.requests[0].body.reasoning_effort, "max");
+  assert.equal(mainRequests.length, 1);
+  assert.deepEqual(mainRequests[0].thinking, { type: "enabled", clear_thinking: false });
+  assert.equal(mainRequests[0].reasoning_effort, "max");
+  assert.equal(auxiliaryRequests.length, 2);
+  for (const auxiliary of auxiliaryRequests) {
+    assert.equal(auxiliary.reasoning_effort, "minimal");
+    assert.deepEqual(auxiliary.messages.slice(0, -1), mainRequests[0].messages);
+  }
 });

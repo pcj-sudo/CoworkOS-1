@@ -13,6 +13,7 @@ import { createCoworkModel } from "../dist/src/runtime/model-profile.js";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 import { readFixtureRequestBody } from "./http-request-body-fixture.mjs";
 import { protocolStream } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 const usage = {
   input: 53000,
@@ -50,6 +51,12 @@ for (const mode of ["cooldown", "manual", "clear-context"])
       let parseError;
       const server = createServer(async (request, response) => {
         const body = JSON.parse(await readFixtureRequestBody(request));
+        const auxiliary = auxiliaryRequestReply(body);
+        if (auxiliary) {
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.end(protocolStream("openai-completions", auxiliary));
+          return;
+        }
         requests.push(body);
         const isSummary = !body.tools?.length;
         (isSummary ? summaryRequests : mainRequests).push(body);

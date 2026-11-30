@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 import { PNG } from "pngjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
 import { CoordinatorRuntime } from "../dist/src/runtime/coordinator-runtime.js";
 import { createImageArchive } from "../dist/src/tools/image-archive.js";
@@ -73,9 +74,13 @@ for (const main of [false, true])
       const data = screenshot();
       await writeFile(join(main ? project : task, "frame.png"), data);
       const sequence = replySequence(main ? "project" : "task");
-      const provider = await modelProtocolFixture("openai-completions", (body, requests) =>
-        sequence.handle(body, requests)
-      );
+      const requests = [];
+      const provider = await modelProtocolFixture("openai-completions", (body) => {
+        const auxiliary = auxiliaryRequestReply(body);
+        if (auxiliary) return auxiliary;
+        requests.push({ body });
+        return sequence.handle(body, requests);
+      });
       t.after(() => provider.close());
       const connection = {
         baseUrl: provider.baseUrl,
@@ -135,12 +140,12 @@ for (const main of [false, true])
         });
         assert.equal(result.status, "succeeded");
       }
-      const names = provider.requests[0].body.tools.map((tool) => tool.function.name);
+      const names = requests[0].body.tools.map((tool) => tool.function.name);
       for (const name of ["read_image", "crop_image", "read_images", "list_images"])
         assert.ok(names.includes(name), `${name} was not discoverable`);
-      assert.equal(provider.requests.length, 5);
+      assert.equal(requests.length, 5);
       const expected = cropPng({ data, region: { x: 1, y: 1, width: 2, height: 2 }, scale: 2 });
-      const wire = JSON.stringify(provider.requests[3].body.messages);
+      const wire = JSON.stringify(requests[3].body.messages);
       assert.ok(wire.includes(expected.data.toString("base64")), "Cropped pixels did not reach the model");
       assert.ok(wire.includes(data.toString("base64")), "Full screenshot did not reach the model");
       const archive = createImageArchive({ taskDirectory: task });
@@ -173,7 +178,11 @@ for (const main of [false, true])
       const region = { x: 1, y: 1, width: 2, height: 2 };
       const results = [];
       let cropRef;
-      const provider = await modelProtocolFixture("openai-completions", (body, requests) => {
+      const requests = [];
+      const provider = await modelProtocolFixture("openai-completions", (body) => {
+        const auxiliary = auxiliaryRequestReply(body);
+        if (auxiliary) return auxiliary;
+        requests.push({ body });
         const last = body.messages.findLast((message) => message.role === "tool");
         if (last) results.push(last.content);
         if (requests.length === 2)
@@ -271,7 +280,7 @@ for (const main of [false, true])
         });
         assert.equal(result.status, "succeeded");
       }
-      assert.equal(provider.requests.length, 10);
+      assert.equal(requests.length, 10);
       assert.match(results[0], /Image loaded/, "empty path + valid imageRef failed to crop");
       assert.ok(cropRef && cropRef !== source.imageRef);
       assert.match(results[1], /Image loaded/);
@@ -282,7 +291,7 @@ for (const main of [false, true])
       const cropped = cropPng({ data, region, scale: 2 }).data;
       assert.deepEqual((await archive.read(cropRef)).data, cropped);
       const expectedImages = [[cropped], [cropped], [data, cropped], [cropped], [data]];
-      for (const [index, request] of provider.requests.slice(1).entries()) {
+      for (const [index, request] of requests.slice(1).entries()) {
         const lastTool = request.body.messages.findLastIndex((message) => message.role === "tool");
         const delivered = request.body.messages
           .slice(lastTool + 1)
@@ -295,9 +304,7 @@ for (const main of [false, true])
           `tool result ${index + 1} did not deliver its own expected pixels`
         );
       }
-      const tools = new Map(
-        provider.requests[0].body.tools.map((tool) => [tool.function.name, tool.function])
-      );
+      const tools = new Map(requests[0].body.tools.map((tool) => [tool.function.name, tool.function]));
       for (const name of ["read_image", "crop_image", "read_images"]) {
         const fields =
           name === "read_images"

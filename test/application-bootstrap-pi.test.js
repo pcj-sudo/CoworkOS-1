@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ApplicationService } from "../dist/src/applications/application-service.js";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
+import { RUN_ESTIMATE_INSTRUCTION } from "../dist/src/domain/run-estimate.js";
 
 // A real Pi session against a local model-protocol fixture. Unlike the fake
 // extension API, this checks the provider-visible tools after a mid-turn bind.
@@ -33,7 +34,15 @@ test(
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const request = JSON.parse(raw);
-      requestCount += 1;
+      const last = request.messages.at(-1);
+      const instruction =
+        typeof last?.content === "string"
+          ? last.content
+          : (last?.content ?? []).map((part) => part.text ?? "").join("");
+      const auxiliary =
+        last?.role === "user" &&
+        (instruction === RUN_ESTIMATE_INSTRUCTION || instruction.startsWith("为本会话判断当前任务标题。"));
+      if (!auxiliary) requestCount += 1;
       const step = requestCount - 1;
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (delta, finish_reason = null) =>
@@ -41,6 +50,12 @@ test(
           `data: ${JSON.stringify({ id: "bootstrap", object: "chat.completion.chunk", created: 1, model: "bootstrap-fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`
         );
       send({ role: "assistant" });
+      if (auxiliary) {
+        send({ content: instruction === RUN_ESTIMATE_INSTRUCTION ? "10" : "NA" });
+        send({}, "stop");
+        res.end("data: [DONE]\n\n");
+        return;
+      }
       try {
         const names = request.tools.map((tool) => tool.function.name);
         let name, args;

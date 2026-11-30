@@ -1,3 +1,4 @@
+import { alignMainSessionSelection } from "../dist/src/runtime/main-session-selection.js";
 import { queuedUserTurn } from "../dist/src/runtime/queued-user-turn.js";
 import { resolve } from "node:path";
 import { realpath, readFile, rename, writeFile } from "node:fs/promises";
@@ -6,16 +7,37 @@ import { mainInputDelivered, readMainInput } from "../dist/src/runtime/main-cont
 
 /** Pi --continue filters custom session directories by CWD. Carry legacy
  * Task history into the selected project once, leaving the source intact. */
-export async function alignTaskSessionDirectory(sessionDirectory, projectDirectory) {
+export async function alignTaskSessionDirectory(sessionDirectory, projectDirectory, workspaceRoot, taskId) {
   // process.cwd() resolves symlinks (notably /var -> /private/var on macOS).
   const target = await realpath(resolve(projectDirectory));
   const [latest] = await SessionManager.listAll(resolve(sessionDirectory));
-  if (!latest || resolve(latest.cwd) === target) return;
-  SessionManager.forkFrom(latest.path, target, resolve(sessionDirectory));
+  if (!latest) return;
+  if (
+    workspaceRoot &&
+    taskId &&
+    resolve(sessionDirectory) === resolve(workspaceRoot, taskId, "sessions/main/pi")
+  )
+    return (await alignMainSessionSelection(workspaceRoot, taskId, target, latest.path)).sessionFile;
+  if (resolve(latest.cwd) === target) return latest.path;
+  return SessionManager.forkFrom(latest.path, target, resolve(sessionDirectory)).getSessionFile();
 }
 
 /** Resume the same Task in its project's new folder without rewriting its source transcript. */
-export async function alignSelectedTaskSession(sessionPath, sessionDirectory, projectDirectory) {
+export async function alignSelectedTaskSession(
+  sessionPath,
+  sessionDirectory,
+  projectDirectory,
+  workspaceRoot,
+  taskId
+) {
+  if (
+    workspaceRoot &&
+    taskId &&
+    resolve(sessionDirectory) === resolve(workspaceRoot, taskId, "sessions/main/pi")
+  ) {
+    return (await alignMainSessionSelection(workspaceRoot, taskId, projectDirectory, sessionPath))
+      .sessionFile;
+  }
   const target = await realpath(resolve(projectDirectory));
   const session = SessionManager.open(sessionPath, resolve(sessionDirectory));
   if (resolve(session.getHeader().cwd) === target) return sessionPath;

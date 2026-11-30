@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { CoordinatorRuntime } from "../dist/src/runtime/coordinator-runtime.js";
 
 const exec = promisify(execFile);
@@ -84,8 +85,12 @@ test(
       text: JSON.stringify({ status: "pass", summary: "Main batch pixel evidence", issues: [] })
     }));
     t.after(() => vision.close());
-    const main = await modelProtocolFixture("openai-completions", (_body, requests) =>
-      requests.length === 1
+    const mainRequests = [];
+    const main = await modelProtocolFixture("openai-completions", (body, requests) => {
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) return auxiliary;
+      mainRequests.push(body);
+      return mainRequests.length === 1
         ? {
             name: "review_slides",
             arguments: {
@@ -94,8 +99,8 @@ test(
               scope: "task"
             }
           }
-        : { text: "All submitted pages reviewed." }
-    );
+        : { text: "All submitted pages reviewed." };
+    });
     t.after(() => main.close());
     const profile = (id, fixture, api, supportsImages) => ({
       id,
@@ -156,13 +161,13 @@ test(
     pending.child.stdin.end();
     const { stdout, stderr } = await pending;
     assert.match(stdout, /All submitted pages reviewed/, stderr);
-    assert.equal(main.requests.length, 2);
-    const tool = main.requests[0].body.tools
+    assert.equal(mainRequests.length, 2);
+    const tool = mainRequests[0].tools
       .map((tool) => tool.function)
       .find((tool) => tool.name === "review_slides");
     assert.ok(tool, "batch review must be discoverable before the first model request");
     assert.deepEqual(tool.parameters.properties.scope.enum, ["project", "task"]);
-    assert.match(JSON.stringify(main.requests[1].body), /Main batch pixel evidence/);
+    assert.match(JSON.stringify(mainRequests[1]), /Main batch pixel evidence/);
     assert.equal(vision.requests.length, 1);
     const ledger = JSON.parse(
       await readFile(
@@ -241,11 +246,15 @@ for (const [api, native] of [
         text: JSON.stringify({ status: "pass", summary: "Pixel fixture reviewed", issues: [] })
       }));
       t.after(() => vision.close());
-      const main = await modelProtocolFixture(api, (_body, requests) =>
-        requests.length <= imageCalls.length
-          ? { name: "read_image", arguments: imageCalls[requests.length - 1] }
-          : { text: "Visual evidence accepted." }
-      );
+      const mainRequests = [];
+      const main = await modelProtocolFixture(api, (body) => {
+        const auxiliary = auxiliaryRequestReply(body);
+        if (auxiliary) return auxiliary;
+        mainRequests.push(body);
+        return mainRequests.length <= imageCalls.length
+          ? { name: "read_image", arguments: imageCalls[mainRequests.length - 1] }
+          : { text: "Visual evidence accepted." };
+      });
       t.after(() => main.close());
       const config = {
         baseUrl: main.baseUrl,
@@ -319,18 +328,16 @@ for (const [api, native] of [
       pending.child.stdin.end();
       const { stdout, stderr } = await pending;
       assert.ok(stdout.includes("Visual evidence accepted."), stderr);
-      assert.equal(main.requests.length, imageCalls.length + 1, "each image read succeeds without retries");
+      assert.equal(mainRequests.length, imageCalls.length + 1, "each image read succeeds without retries");
       assert.doesNotMatch(stdout, /Provide exactly one of path or paths/);
-      const tools = main.requests[0].body.tools.map((tool) =>
-        api === "openai-responses" ? tool : tool.function
-      );
+      const tools = mainRequests[0].tools.map((tool) => (api === "openai-responses" ? tool : tool.function));
       const imageTool = tools.find((tool) => tool.name === "read_image");
       assert.ok(imageTool, "register read_image before the first Main request");
       assert.match(imageTool.parameters.properties.path.description, /one|single/i);
       assert.match(imageTool.description, /Prefer paths:/);
       assert.match(imageTool.parameters.properties.paths.description, /relative image paths/i);
       for (let index = 0; index < imageCalls.length; index++) {
-        const request = main.requests[index + 1].body;
+        const request = mainRequests[index + 1];
         const messages = api === "openai-responses" ? request.input : request.messages;
         const results = messages.filter(
           (message) => message.role === "tool" || message.type === "function_call_output"

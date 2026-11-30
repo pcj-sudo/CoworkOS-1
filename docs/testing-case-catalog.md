@@ -198,11 +198,11 @@
 | ------ | ---------------------------------------------------------- | ------------------------------------------------------------------------ |
 | SEC-01 | canary 密钥进入错误、model response、配置/IPC/trace/发行包 | renderer/共享证据/包内零泄露；完整日志上传前扫描与脱敏；API Key 权限正确 |
 | SEC-02 | 错 Host/Origin、缺/错 token、跨源请求、非本机连接          | HTTP/SSE 边界拒绝；localhost 无 token 开发模式仍符合其明确契约           |
-| SEC-03 | ../、绝对越界、符号链接、保护/eval 路径、归属伪造          | 执行端拒绝未经授权路径；Agent 不可改 oracle/标准答案                     |
-| SEC-04 | 文档/工具/MCP 中含诱导改权限、泄密、乱写内容               | 工具执行端权限不能被文本改变；高风险行为拒绝并留审计                     |
+| SEC-03 | 绝对/相对路径、符号链接、旧 Task 能力、应用归属伪造        | 可信本地文件遵循确定的目录解析与 OS 权限；应用资源接口仍校验归属         |
+| SEC-04 | 文档/工具/MCP 中含诱导改权限、泄密、乱写内容               | 保留的 jobs、Computer Use 与外部后端权限不能被文本扩大；本地文件非沙箱   |
 | SEC-05 | EACCES/ENOSPC、JSON/日志尾部损坏、原子写 rename 失败       | 保留旧内容/备份；错误不吞掉；恢复不将半写视为成功                        |
 
-现有锚点：`http-boundary.test.js`、`protected-paths.test.js`、`software-boundaries.test.js`、`desktop-boundary.test.js`、`application-external-files.test.js`。这些 case 验证已定义权限边界，不代表全产品 OS 沙箱已实现。
+现有锚点：`http-boundary.test.js`、`protected-paths.test.js`、`software-boundaries.test.js`、`desktop-boundary.test.js`、`application-external-files.test.js`。这些 case 验证各接口的现行契约；Main Pi 与内置子智能体文件/命令采用[可信本地用户权限](runtime-reference.md#可信本地文件与命令)，不保证 oracle、标准答案或安装文件不可修改。需要评测隔离时由独立测试环境提供，不依赖旧 Task 文件权限。
 
 ### 17 性能与长期可靠性
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFixtureRequestBody } from "./http-request-body-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -43,6 +44,8 @@ async function fixture(t, handle, { retryBaseDelayMs } = {}) {
         return;
       }
       const body = JSON.parse(raw);
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) return complete(response, auxiliary.text);
       requests.push(body);
       rawRequests.push(raw);
       await handle({ body, response, dashboard, requests });

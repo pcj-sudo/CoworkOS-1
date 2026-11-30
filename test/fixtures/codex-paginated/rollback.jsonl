@@ -1,0 +1,5 @@
+{"type":"session_meta","payload":{"id":"rollback-uuid","session_id":"rollback-uuid","history_mode":"paginated","history_base":null}}
+{"type":"event_msg","payload":{"type":"user_message","message":"durable-before-compaction"}}
+{"type":"compacted","payload":{"message":"opaque-summary","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"replacement-survives-rollback"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"replacement-answer"}]}],"window_number":4,"first_window_id":"w1","previous_window_id":"w3","window_id":"w4","resume_metadata":{"multi_agent_version":"v2","last_started_turn_id":"turn-live","previous_turn_settings":{"model":"gpt-test","comp_hash":"hash-live","realtime_active":false}}}}
+{"type":"event_msg","payload":{"type":"user_message","message":"rolled-back-turn"}}
+{"type":"event_msg","payload":{"type":"thread_rollback","num_turns":1}}

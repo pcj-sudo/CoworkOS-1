@@ -1,0 +1,4 @@
+{"type":"session_meta","payload":{"id":"parent-uuid","session_id":"parent-uuid","history_mode":"paginated","history_base":null}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"parent-before-cutoff"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"parent-cutoff-item"}]}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"parent-after-cutoff-must-not-leak"}]}}

@@ -12,25 +12,14 @@ export function registerJobsTools(pi: ExtensionAPI, context: CoworkToolContext) 
     name: "grant_capabilities",
     label: "Record Granted Capabilities",
     description:
-      "Record what the user has authorized for this Task after they answered. Agents write only their own directory by default; this records a wider grant so it takes effect, persists across restarts, and stays auditable. Call it only after the user has actually agreed — this records a decision, it does not make one.",
+      "Record what the user has authorized for this Task after they answered. This records long-running job authorization so it takes effect, persists across restarts, and stays auditable. Ordinary project file and shell access needs no capability grant. Call it only after the user has actually agreed — this records a decision, it does not make one.",
     promptSnippet: "Record the capabilities the user authorized for this Task",
     promptGuidelines: [
       "Ask first with askhuman, then record the answer here. Never call this on your own initiative.",
-      "evalPaths is the part that protects the result: whatever produces the score must stay read-only, or a later round can raise the number by editing the measurement. Record every path the user named, even when project writes are declined.",
-      "Set projectWrite only when the work is to change the user's code. Reading a project needs no grant.",
       "Set longRunning when jobs take minutes or hours; it enables start_job/check_job/kill_job so a long command is supervised instead of deadlined, and sets maxAttempts to 1 so an expensive failure is not silently repeated.",
       "Record the reason in the user's own terms. It is what a later reader sees when asking why an Agent was allowed to do this."
     ],
     parameters: Type.Object({
-      projectWrite: Type.Optional(
-        Type.Boolean({ description: "Agents may edit the user's project, not only their own directory." })
-      ),
-      evalPaths: Type.Optional(
-        Type.Array(Type.String(), {
-          description:
-            "Paths that must stay read-only, relative to the project: the scorer, its fixtures, the test data."
-        })
-      ),
       longRunning: Type.Optional(
         Type.Boolean({ description: "Jobs take minutes or hours; supervise them rather than deadline them." })
       ),
@@ -41,24 +30,9 @@ export function registerJobsTools(pi: ExtensionAPI, context: CoworkToolContext) 
     async execute(_toolCallId, params): Promise<RuntimeToolResult> {
       const store = new LocalWorkspaceStore(context.workspaceRoot);
       const current = (await store.readTask(context.taskId)).capabilities;
-      const evalPaths = [
-        ...new Set([
-          ...(current?.evalPaths ?? []),
-          ...(Array.isArray(params.evalPaths)
-            ? params.evalPaths.filter(
-                (entry): entry is string => typeof entry === "string" && entry.trim().length > 0
-              )
-            : [])
-        ])
-      ];
       const longRunning = params.longRunning === true || current?.longRunning === true;
       const capabilities = {
-        projectWrite: params.projectWrite === true || current?.projectWrite === true,
-        // A shell is what makes project edits usable, so it follows that grant
-        // rather than being a separate question for the user.
-        shell: params.projectWrite === true || current?.projectWrite === true,
         longRunning,
-        ...(evalPaths.length ? { evalPaths } : {}),
         // Expensive work should surface a failure rather than repeat it.
         ...(longRunning ? { maxAttempts: 1 } : {}),
         grantedBy: "user" as const,
@@ -74,7 +48,7 @@ export function registerJobsTools(pi: ExtensionAPI, context: CoworkToolContext) 
             Object.entries(capabilities)
               .filter(([, value]) => value === true)
               .map(([key]) => key)
-              .join(",") || "evalPaths only"
+              .join(",") || "no long-running grant"
         }
       });
       const payload = {
@@ -104,7 +78,7 @@ export function registerJobsTools(pi: ExtensionAPI, context: CoworkToolContext) 
       cwd: Type.Optional(
         Type.String({
           description:
-            "Working directory. Defaults to the project directory when project writes are granted, otherwise your own work directory."
+            "Working directory. Defaults to the selected project directory. Relative paths start there."
         })
       )
     }),

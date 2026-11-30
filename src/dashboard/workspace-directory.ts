@@ -1,13 +1,24 @@
 import { recoverMessageEditTransaction } from "../runtime/main-message-edit-transaction.js";
 import { withFileLock } from "../storage/file-lock.js";
+import { activityView, compareActivity, type ActivityView } from "../domain/activity-decay.js";
+import type { TaskRunEstimate } from "../domain/run-estimate.js";
+import { TaskEstimateStore } from "../runtime/task-estimate-store.js";
+export type TaskListRunEstimate = Pick<
+  TaskRunEstimate,
+  "queryId" | "runId" | "startedAt" | "state" | "correctedSeconds"
+>;
 export interface TaskListItem {
   taskId: string;
+  activity: ActivityView;
   status: string;
   goal?: string;
   model?: string;
   constraints?: string[];
   successCriteria?: string[];
   activeRunId?: string;
+  runEstimate?: TaskListRunEstimate;
+  /** Optional timing must never make the conversation index unreadable. */
+  runEstimateError?: "unreadable";
   lastError?: string;
   createdAt: string;
   updatedAt: string;
@@ -18,6 +29,8 @@ export interface TaskListItem {
   projectId: string | null;
   projectName: string;
   projectDirectory: string;
+  executionWorkspaceRoot?: string;
+  contextPreparation?: { status: "preparing" | "ready" | "failed"; error?: string };
 }
 
 export interface ProjectListItem {
@@ -29,6 +42,7 @@ export interface ProjectListItem {
   updatedAt: string;
   legacy?: boolean;
   hasApplications?: boolean;
+  activity?: ActivityView;
   tasks: TaskListItem[];
 }
 
@@ -153,19 +167,45 @@ export function createWorkspaceDirectory(
     const projects = [...grouped.values()]
       .map((project) => ({
         ...project,
-        ...(project.legacy ? { hasApplications: evidence.has(project.projectId) } : {})
+        ...(project.legacy ? { hasApplications: evidence.has(project.projectId) } : {}),
+        activity: activityView({
+          ...project,
+          lastActivityAt: [project.updatedAt, ...project.tasks.map((task) => task.activity.lastActiveAt)]
+            .sort()
+            .at(-1),
+          status: project.tasks.some((task) => task.status === "running") ? "running" : undefined
+        })
       }))
       .filter((project) => !project.legacy || project.tasks.length > 0 || project.hasApplications);
-    for (const project of projects) project.tasks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    projects.sort((a, b) => {
-      const aUpdated = a.tasks[0]?.updatedAt ?? a.updatedAt;
-      const bUpdated = b.tasks[0]?.updatedAt ?? b.updatedAt;
-      return bUpdated.localeCompare(aUpdated) || a.projectName.localeCompare(b.projectName);
-    });
-    const tasks = [...temporaryTasks, ...projects.flatMap((project) => project.tasks)].sort((a, b) =>
-      b.updatedAt.localeCompare(a.updatedAt)
-    );
+    for (const project of projects) project.tasks.sort(compareActivity);
+    projects.sort((a, b) => compareActivity(a, b) || a.projectName.localeCompare(b.projectName));
+    const tasks = [...temporaryTasks, ...projects.flatMap((project) => project.tasks)].sort(compareActivity);
+    // The flattened index and project groups share these DTOs. Read only compact
+    // timing metadata for live runs, never each conversation's detail/transcript.
+    await Promise.all(tasks.map(enrichRunEstimate));
     return { tasks, projects };
+  }
+
+  async function enrichRunEstimate(task: TaskListItem): Promise<void> {
+    delete task.runEstimate;
+    delete task.runEstimateError;
+    if (task.status !== "running" || !task.activeRunId) return;
+    try {
+      const estimate = await new TaskEstimateStore(task.storageRoot).current(task.taskId, task.activeRunId);
+      if (
+        !estimate ||
+        estimate.runId !== task.activeRunId ||
+        estimate.outcome ||
+        estimate.endedAt !== undefined ||
+        estimate.state === "superseded"
+      )
+        return;
+      const { queryId, runId, startedAt, state, correctedSeconds } = estimate;
+      task.runEstimate = { queryId, runId, startedAt, state, correctedSeconds };
+    } catch {
+      // Do not expose parser snippets, filesystem paths or provider diagnostics.
+      task.runEstimateError = "unreadable";
+    }
   }
 
   async function storedTasks(includeWorkspaces = false, roots?: string[]) {
@@ -298,7 +338,7 @@ export function createWorkspaceDirectory(
           task: await taskStore.readTask(taskId),
           projectId: project.projectId,
           projectName: project.projectName,
-          projectDirectory: project.projectDirectory
+          projectDirectory: task.executionWorkspaceRoot ?? project.projectDirectory
         };
       } catch {
         /* task belongs to another registered workspace */
@@ -310,11 +350,12 @@ export function createWorkspaceDirectory(
   function taskListItem(location: TaskLocation): TaskListItem {
     return {
       ...location.task,
-      workspaceRoot: location.projectDirectory,
+      activity: activityView(location.task),
+      workspaceRoot: location.task.executionWorkspaceRoot ?? location.projectDirectory,
       storageRoot: location.workspaceRoot,
       projectId: location.task.temporaryWorkspaceRoot ? null : location.projectId,
       projectName: location.projectName,
-      projectDirectory: location.projectDirectory
+      projectDirectory: location.task.executionWorkspaceRoot ?? location.projectDirectory
     };
   }
 

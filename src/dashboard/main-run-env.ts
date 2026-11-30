@@ -17,6 +17,7 @@ export interface MainRunEnvInput {
   model: string;
   taskWorkspace: string;
   projectDirectory?: string;
+  executionWorkspaceRoot?: string;
   taskId: string;
   runId: string;
   /** The global tab strip the browser reads. */
@@ -36,7 +37,7 @@ export function mainRunEnv(input: MainRunEnvInput): Record<string, string> {
     COWORK_MODEL: input.model,
     ...(input.thinkingLevel ? { COWORK_REASONING_EFFORT: input.thinkingLevel } : {}),
     COWORK_WORKSPACE: input.taskWorkspace,
-    COWORK_PROJECT_DIR: input.projectDirectory ?? input.taskWorkspace,
+    COWORK_PROJECT_DIR: input.executionWorkspaceRoot ?? input.projectDirectory ?? input.taskWorkspace,
     COWORK_TASK_ID: input.taskId,
     COWORK_RUN_ID: input.runId,
     COWORK_CLI_SESSION: "0",

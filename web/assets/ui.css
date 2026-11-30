@@ -2033,6 +2033,56 @@ html[data-desktop-platform="darwin"]:not([data-desktop-fullscreen="true"]) .app-
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Imported activity is a disclosure row, not a chat bubble. Reset legacy
+   card styling, including the fixed dark background in light mode. */
+.chat-pane .chat-message.historical-message {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.historical-message > .message-copy {
+  min-width: 0;
+  width: 100%;
+  color: var(--ui-secondary);
+}
+.historical-message + .chat-message:not(.historical-message) {
+  margin-top: 16px;
+}
+.historical-details > summary,
+.historical-raw > summary {
+  padding: 6px 0;
+  color: var(--ui-secondary);
+  font: var(--ui-type-caption)/1.7 var(--ui-font);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.historical-details > summary {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 5px 2px;
+  border-radius: 4px;
+}
+.historical-details > summary:hover {
+  color: var(--ui-text);
+}
+.historical-details > summary:focus-visible {
+  outline: 2px solid var(--ui-secondary);
+  outline-offset: 2px;
+}
+.historical-details > .historical-copy,
+.historical-raw {
+  margin: 6px 0 6px 4px;
+  padding-left: 12px;
+  border-left: 1px solid var(--ui-border);
+}
 .live-answer {
   padding: 12px 0;
   border: 0;
@@ -3045,6 +3095,71 @@ body {
   margin: 6px 0 0;
 }
 
+.project-archive-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 8px;
+}
+.project-archive-controls :is(button, select) {
+  color: var(--ui-muted);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.conversation-row.is-faded .conversation-title-text,
+.project-group.is-faded > .project-heading .project-name {
+  color: var(--ui-muted);
+}
+.task-lineage-entry {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 18px;
+  cursor: pointer;
+}
+.task-lineage-entry:hover {
+  background: var(--ui-hover);
+}
+.task-lineage-dialog {
+  width: min(640px, calc(100vw - 32px));
+}
+.task-lineage-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.task-lineage-dialog [data-lineage-content] {
+  max-height: 65vh;
+  overflow: auto;
+}
+.task-lineage-timeline {
+  list-style: none;
+  margin: 16px 0;
+  padding: 0 0 0 16px;
+  border-left: 1px solid var(--ui-border);
+}
+.task-lineage-timeline li {
+  display: grid;
+  gap: 5px;
+  padding: 0 0 24px 8px;
+  overflow-wrap: anywhere;
+}
+.task-lineage-timeline time,
+.task-lineage-timeline span {
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+.task-lineage-fork strong {
+  color: var(--ui-accent);
+}
+
 /* Keep row navigation and its menu as separate keyboard controls. */
 .conversation-row {
   position: relative;
@@ -3072,6 +3187,47 @@ body {
 }
 .conversation-row + .conversation-row {
   margin-top: 2px;
+}
+.conversation-item-title .conversation-title-text.is-title-pending {
+  color: var(--ui-warning);
+}
+.conversation-row:has(.conversation-title-undo) .conversation-item {
+  padding-right: 68px;
+}
+.conversation-title-undo {
+  position: absolute;
+  right: 34px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--ui-muted);
+  background: var(--sidebar-row-bg);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+.conversation-row:is(:hover, :focus-within) .conversation-title-undo {
+  opacity: 1;
+  pointer-events: auto;
+}
+.conversation-title-undo:is(:hover, :focus-visible) {
+  color: var(--ui-text);
+  background: color-mix(in srgb, var(--sidebar-row-bg), var(--ui-text) 8%);
+}
+.conversation-title-undo:disabled {
+  cursor: wait;
+}
+@media (hover: none) {
+  .conversation-title-undo {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .conversation-menu {
   position: absolute;
@@ -3453,4 +3609,87 @@ body {
 
 .desktop-updates [hidden] {
   display: none !important;
+}
+
+.task-creation-options {
+  margin: 0 12px 8px;
+  font-size: 12px;
+  color: var(--ui-secondary);
+}
+.task-creation-options summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 4px 0;
+}
+.task-creation-fields {
+  border: 0;
+  padding: 8px 0 0;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.task-creation-fields label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.task-creation-fields label:has(textarea) {
+  align-items: stretch;
+  flex-direction: column;
+}
+.task-creation-fields input {
+  accent-color: var(--ui-secondary);
+}
+.task-creation-fields textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  padding: 8px;
+  font: inherit;
+  resize: vertical;
+}
+.task-context-sources {
+  display: grid;
+  gap: 8px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding-left: 20px;
+}
+.conversation-sidebar .conversation-row .conversation-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 34px;
+}
+.conversation-sidebar .conversation-item > .conversation-item-title {
+  flex: 1;
+  min-width: 0;
+}
+.conversation-sidebar .conversation-item .task-run-estimate:not([hidden]) {
+  display: block;
+  flex: 0 1 auto;
+  max-width: 96px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ui-secondary);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.conversation-sidebar .conversation-row:has(.conversation-title-undo) .conversation-item {
+  padding-right: 68px;
+}
+.conversation-sidebar .conversation-row:has(.conversation-title-undo) .task-run-estimate {
+  max-width: 86px;
+}
+.task-lineage-entry {
+  flex-shrink: 0;
+}
+.task-creation-options[hidden],
+.task-run-estimate[hidden] {
+  display: none;
 }

@@ -560,7 +560,10 @@ test("the active application context reaches the system prompt, without the docu
       ui: { notify() {} }
     }
   );
-  const injected = await pi.handlers.get("before_agent_start")({ systemPrompt: "Original system rules" });
+  const injected = await pi.handlers.get("before_agent_start")({
+    prompt: "",
+    systemPrompt: "Original system rules"
+  });
 
   assert.ok(
     injected.systemPrompt.startsWith("Original system rules"),
@@ -606,7 +609,10 @@ test("an unbound conversation gets no application context at all", async (t) => 
       ui: { notify() {} }
     }
   );
-  const injected = await pi.handlers.get("before_agent_start")({ systemPrompt: "Original system rules" });
+  const injected = await pi.handlers.get("before_agent_start")({
+    prompt: "",
+    systemPrompt: "Original system rules"
+  });
   assert.equal(injected.systemPrompt.includes("<active_application"), false);
   assert.equal(injected.systemPrompt.includes("<bound_application"), false);
   assert.equal(injected.systemPrompt.includes("left-over.md"), false);
@@ -637,7 +643,7 @@ test("the cursor advances only after the turn carrying the context settles", asy
 
   const runContext = { sessionManager: SessionManager.inMemory(), ui: { notify() {} } };
   await pi.handlers.get("context")({ messages: [{ role: "user", content: "继续" }] }, runContext);
-  await pi.handlers.get("before_agent_start")({ systemPrompt: "rules" });
+  await pi.handlers.get("before_agent_start")({ prompt: "", systemPrompt: "rules" });
 
   // The model never got to run. The same change must still be pending.
   assert.equal(
@@ -646,7 +652,7 @@ test("the cursor advances only after the turn carrying the context settles", asy
   );
 
   await pi.handlers.get("context")({ messages: [{ role: "user", content: "继续" }] }, runContext);
-  await pi.handlers.get("before_agent_start")({ systemPrompt: "rules" });
+  await pi.handlers.get("before_agent_start")({ prompt: "", systemPrompt: "rules" });
   await pi.handlers.get("agent_settled")({}, runContext);
   assert.equal(
     (await service.activeContext({ taskId, agentId: "main" })).changesSinceAgentRevision.length,
@@ -822,7 +828,10 @@ test("the bound application is named in the prompt along with where to work", as
       ui: { notify() {} }
     }
   );
-  const injected = await pi.handlers.get("before_agent_start")({ systemPrompt: "Original system rules" });
+  const injected = await pi.handlers.get("before_agent_start")({
+    prompt: "",
+    systemPrompt: "Original system rules"
+  });
   assert.match(injected.systemPrompt, /<bound_application>/);
   assert.match(injected.systemPrompt, /文本编辑器/);
   assert.match(injected.systemPrompt, /方案\.md/);
@@ -868,7 +877,8 @@ test("a resource whose filename differs from its title is named as one document"
 
   await bind(second.details.resource.resourceId);
   await turn();
-  const prompt = (await pi.handlers.get("before_agent_start")({ systemPrompt: "BASE" })).systemPrompt;
+  const prompt = (await pi.handlers.get("before_agent_start")({ prompt: "", systemPrompt: "BASE" }))
+    .systemPrompt;
   const section = prompt.slice(prompt.indexOf("<bound_application>"));
 
   // The title leads, because that is what the user calls it.
@@ -898,7 +908,8 @@ test("a resource whose filename matches its title says so plainly", async (t) =>
 
   await bind(created.details.resource.resourceId);
   await turn();
-  const prompt = (await pi.handlers.get("before_agent_start")({ systemPrompt: "BASE" })).systemPrompt;
+  const prompt = (await pi.handlers.get("before_agent_start")({ prompt: "", systemPrompt: "BASE" }))
+    .systemPrompt;
   const section = prompt.slice(prompt.indexOf("<bound_application>"));
 
   assert.match(section, /正在编辑《唯一方案\.md》/);
@@ -931,6 +942,7 @@ test("the prompt says that the user's own words refer to the bound document", as
     }
   );
   const injected = await pi.handlers.get("before_agent_start")({
+    prompt: "",
     systemPrompt: "交付文件请写入 artifacts/。"
   });
   const bound = injected.systemPrompt.match(/<bound_application>[\s\S]*?<\/bound_application>/)[0];
@@ -963,7 +975,8 @@ test("the base prompt follows task intent and keeps application rules out of gen
   });
   await bind(created.details.resource.resourceId);
   await turn();
-  const full = (await pi.handlers.get("before_agent_start")({ systemPrompt: basePrompt })).systemPrompt;
+  const full = (await pi.handlers.get("before_agent_start")({ prompt: "", systemPrompt: basePrompt }))
+    .systemPrompt;
   // Match the real tags, each on its own line. The base prompt now *mentions*
   // `<bound_application>` inside the ladder, so a loose match starts there.
   const bound = full.match(/\n<bound_application>\n[\s\S]*?\n<\/bound_application>/)[0];
@@ -1015,7 +1028,8 @@ test("the bound block stays inside its budget", async (t) => {
   });
   await bind(created.details.resource.resourceId);
   await turn();
-  const full = (await pi.handlers.get("before_agent_start")({ systemPrompt: "BASE" })).systemPrompt;
+  const full = (await pi.handlers.get("before_agent_start")({ prompt: "", systemPrompt: "BASE" }))
+    .systemPrompt;
   const bound = full.match(/<bound_application>[\s\S]*?<\/bound_application>/)[0];
   const lines = bound.split("\n").filter((line) => line.trim());
   assert.ok(
@@ -1041,7 +1055,8 @@ test("each shared rule has exactly one owner across the whole prompt", async (t)
   });
   await bind(created.details.resource.resourceId);
   await turn();
-  const injected = (await pi.handlers.get("before_agent_start")({ systemPrompt: basePrompt })).systemPrompt;
+  const injected = (await pi.handlers.get("before_agent_start")({ prompt: "", systemPrompt: basePrompt }))
+    .systemPrompt;
 
   // "Don't overwrite a resource with write/edit" — only `<bound_application>`,
   // because only it can name the tools that replace them.
@@ -1196,7 +1211,8 @@ test("binding says where new work goes, not only what the pronouns mean", async 
   });
   await bind(created.details.resource.resourceId);
   await turn();
-  const section = (await pi.handlers.get("before_agent_start")({ systemPrompt: "BASE" })).systemPrompt;
+  const section = (await pi.handlers.get("before_agent_start")({ prompt: "", systemPrompt: "BASE" }))
+    .systemPrompt;
   const bound = section.slice(section.indexOf("<bound_application>"));
 
   // The pronoun rule stays — it solved its own bug and is still needed.
@@ -1242,7 +1258,8 @@ test("native CAD tool activation is retired on TXT rebind and preserves general 
     true,
     "stale registered CAD tool cannot act on TXT"
   );
-  const prompt = (await pi.handlers.get("before_agent_start")({ systemPrompt: "General task" })).systemPrompt;
+  const prompt = (await pi.handlers.get("before_agent_start")({ prompt: "", systemPrompt: "General task" }))
+    .systemPrompt;
   assert.equal(/parametric-cad|cad_run_program|OpenCascade/.test(prompt), false);
   assert.match(prompt, /无关的问答、调研或项目开发继续使用通用工具/);
   assert.equal((await service.readResource(taskId, txt.resource.resourceId)).snapshot.content, "plain");

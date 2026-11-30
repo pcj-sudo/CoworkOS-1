@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { RuntimeTool } from "../runtime/tool.js";
@@ -7,12 +6,7 @@ import { configuredCommandTimeout } from "../runtime/runtime-settings.js";
 import { resolveCapabilities, type ResolvedCapabilities } from "../runtime/task-capabilities.js";
 import { jobStatus, killJob, listJobs, startJob } from "./jobs.js";
 import { createWebTools, type WebToolOptions } from "./web-tools.js";
-import {
-  configuredProtectedPaths,
-  projectWritesEnabled,
-  atriaInstallRoot,
-  type ProtectedPaths
-} from "./protected-paths.js";
+import type { ProtectedPaths } from "./protected-paths.js";
 import { readWorkspaceText, searchWorkspaceText } from "./workspace-text.js";
 import { containsFilePath, resolveFileTarget } from "./file-path.js";
 import { createImageTools } from "./read-image.js";
@@ -34,17 +28,13 @@ export interface BuiltinToolOptions {
   workspaceDirectory?: string;
   /** Main-only route for artifacts/<name>; Subagents never receive this option. */
   artifactDirectory?: string;
-  /**
-   * The user's project. When set and project writes are enabled, relative
-   * paths may also reach into it, so an Agent can edit the code it is
-   * optimizing instead of only a private copy. Protected paths still apply.
-   */
+  /** Default base for relative file paths and command cwd. Not a containment boundary. */
   projectDirectory?: string;
-  /** Overrides COWORK_PROJECT_WRITE for this tool set. */
+  /** @deprecated Ignored: trusted local tools always permit project writes. */
   allowProjectWrites?: boolean;
-  /** Overrides the environment-derived read-only guard for this tool set. */
+  /** @deprecated Ignored: local tools do not enforce protected paths. */
   protectedPaths?: ProtectedPaths;
-  /** Capabilities granted to this Task. Absent means the sandbox default. */
+  /** Task job availability and retry settings; not file-access authorization. */
   capabilities?: ResolvedCapabilities;
   /** Per-command deadline. Defaults to COWORK_COMMAND_TIMEOUT_MS; zero means unlimited. */
   commandTimeoutMs?: number;
@@ -62,7 +52,7 @@ export interface BuiltinToolOptions {
   science?: ScienceToolOptions;
 }
 
-/** P1 local tools. All file paths are constrained to rootDirectory. */
+/** Trusted local tools run with the host user's filesystem permissions. */
 export function createBuiltinTools(options: BuiltinToolOptions): ReadonlyMap<string, RuntimeTool> {
   const maxOutputBytes = options.maxOutputBytes ?? 128_000;
   const commandMaxLogBytes = commandOutputBudget(
@@ -75,27 +65,16 @@ export function createBuiltinTools(options: BuiltinToolOptions): ReadonlyMap<str
   );
   const commandTimeoutMs = options.commandTimeoutMs ?? configuredCommandTimeout();
   const workspaceDirectory = resolve(options.workspaceDirectory ?? options.rootDirectory);
-  // A project write reaches outside the private working directory, so it is
-  // opt-in; the guard over evaluation and harness code applies either way.
   const projectDirectory = options.projectDirectory ? resolve(options.projectDirectory) : undefined;
+  const pathBase = projectDirectory ?? resolve(options.rootDirectory);
   const capabilities = options.capabilities ?? resolveCapabilities(undefined);
-  const projectWrites =
-    projectDirectory !== undefined && (options.allowProjectWrites ?? capabilities.projectWrite);
-  const useShell = projectWrites && capabilities.shell;
-  const guard =
-    options.protectedPaths ??
-    (projectDirectory
-      ? configuredProtectedPaths(projectDirectory, process.env, [atriaInstallRoot()], capabilities.evalPaths)
-      : undefined);
-  const withinRoot = (root: string, normalized: string): string | undefined => {
-    const candidate = resolve(root, normalized);
-    return containsFilePath(root, candidate) ? candidate : undefined;
-  };
   const safePath = (path: unknown): string => {
-    if (typeof path !== "string" || !path || isAbsolute(path)) throw new Error("path must be relative");
-    const normalized = posix.normalize(path);
-    if (options.artifactDirectory && normalized.startsWith("artifacts/")) {
-      const leaf = normalized.slice("artifacts/".length);
+    if (typeof path !== "string" || !path || path.includes("\0"))
+      throw new Error("path must be a non-empty string without NUL bytes");
+    if (isAbsolute(path)) return path;
+    const artifactPath = path.replace(/^(?:\.\/)+/, "");
+    if (options.artifactDirectory && artifactPath.startsWith("artifacts/")) {
+      const leaf = artifactPath.slice("artifacts/".length);
       if (
         !leaf ||
         leaf.includes("\\") ||
@@ -104,24 +83,9 @@ export function createBuiltinTools(options: BuiltinToolOptions): ReadonlyMap<str
         throw new Error("path escapes artifact directory");
       return resolve(options.artifactDirectory, leaf);
     }
-    const inWorkDir = withinRoot(options.rootDirectory, normalized);
-    if (!projectWrites || !projectDirectory) {
-      if (inWorkDir) return inWorkDir;
-      throw new Error("path escapes workspace");
-    }
-    // Both roots are reachable, so a relative path is ambiguous. Resolve it to
-    // whichever root actually holds the file; an existing file is what the
-    // agent means far more often than a new one at the same relative path.
-    const inProject = withinRoot(projectDirectory, normalized);
-    if (inWorkDir && existsSync(inWorkDir)) return inWorkDir;
-    if (inProject && existsSync(inProject)) return inProject;
-    // Neither exists: a new file belongs in the project, which is the working
-    // root once project writes are on. `work/` and `deliverables/` stay the
-    // agent's own, so its scratch space is still addressable.
-    if (inWorkDir && /^(work|deliverables|logs)\//.test(normalized)) return inWorkDir;
-    if (inProject) return inProject;
-    if (inWorkDir) return inWorkDir;
-    throw new Error("path escapes workspace");
+    const normalized = posix.normalize(path);
+    if (/^(work|deliverables|logs)(\/|$)/.test(normalized)) return resolve(options.rootDirectory, normalized);
+    return resolve(pathBase, path);
   };
   const assertMutablePath = (path: string): void => {
     const rel = relative(options.rootDirectory, path).replaceAll("\\", "/");
@@ -131,27 +95,16 @@ export function createBuiltinTools(options: BuiltinToolOptions): ReadonlyMap<str
     if (rel === "context/messages.json" || rel === "context/state.json") {
       throw new Error(`${rel} is framework-managed; update context/memory.md instead`);
     }
-    // The referee is not editable by a participant. This applies to Main too:
-    // both are inside the loop being optimized.
-    guard?.assertWritable(path);
   };
   const fileTarget = async (path: string, mutable = false): Promise<string> => {
     await assertArtifactBoundary(path);
     if (mutable) assertMutablePath(path);
     const target = await resolveFileTarget(path);
-    const roots = [options.rootDirectory];
-    if (projectWrites && projectDirectory) roots.push(projectDirectory);
-    if (options.artifactDirectory && containsFilePath(resolve(options.artifactDirectory), path))
-      roots.push(options.artifactDirectory);
-    const allowed = await Promise.all(roots.map(resolveFileTarget));
-    if (!allowed.some((root) => containsFilePath(root, target)))
-      throw new Error("path escapes workspace through symbolic links");
     if (mutable) {
       const root = await resolveFileTarget(options.rootDirectory);
       const rel = relative(root, target).replaceAll("\\", "/");
       if (rel === "context/messages.json" || rel === "context/state.json")
         throw new Error(`${rel} is framework-managed; update context/memory.md instead`);
-      await guard?.assertWritableTarget(path);
     }
     return target;
   };
@@ -253,15 +206,8 @@ export function createBuiltinTools(options: BuiltinToolOptions): ReadonlyMap<str
         Array.isArray(value.args) && value.args.every((arg) => typeof arg === "string")
           ? (value.args as string[])
           : [];
-      // With project writes on, work happens in the project, so that is where
-      // a command runs unless one is named. `cwd` is resolved by the same rule
-      // as a file path, so it cannot point somewhere writes could not reach.
-      const cwd =
-        value.cwd !== undefined
-          ? await fileTarget(safePath(value.cwd))
-          : projectWrites && projectDirectory
-            ? projectDirectory
-            : options.rootDirectory;
+      // Commands and ordinary relative file paths use the same project base.
+      const cwd = value.cwd !== undefined ? await fileTarget(safePath(value.cwd)) : pathBase;
       const agentRoot = await resolveFileTarget(options.rootDirectory);
       const workspaceRoot = await resolveFileTarget(workspaceDirectory);
       try {
@@ -272,11 +218,8 @@ export function createBuiltinTools(options: BuiltinToolOptions): ReadonlyMap<str
           maxOutputBytes: commandMaxLogBytes,
           previewBytes: commandPreviewBytes,
           outputLogDirectory: join(agentRoot, "logs", "commands"),
-          // A pipeline this agent edits supports pipes and redirection. Work
-          // that must survive this foreground call uses start_job. This widens what a command
-          // string can do, which is the same latitude the file tools already
-          // grant when project writes are enabled.
-          shell: useShell,
+          // Explicit argv is passed literally; a complete command string uses a shell.
+          shell: args.length === 0,
           signal
         });
         return {
@@ -361,7 +304,7 @@ export function createBuiltinTools(options: BuiltinToolOptions): ReadonlyMap<str
     // quiet process is working or wedged. A clock cannot make that call.
     // Records live on disk, so a job outliving this Agent can still be found.
     const directory = join(options.rootDirectory, "logs", "jobs");
-    const jobCwd = () => (projectWrites && projectDirectory ? projectDirectory : options.rootDirectory);
+    const jobCwd = () => pathBase;
     tools.set("start_job", {
       async execute(input) {
         const value = input as { command?: unknown; cwd?: unknown };

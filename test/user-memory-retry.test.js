@@ -10,6 +10,7 @@ import { MainRequestStore, mainRequestPath } from "../dist/src/storage/main-requ
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { readFixtureRequestBody } from "./http-request-body-fixture.mjs";
 import { protocolStream } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import {
   createModels,
   createProvider,
@@ -195,11 +196,17 @@ for (const api of ["openai-completions", "openai-responses"]) {
           return response.end(JSON.stringify({ data: [{ id: "original-model" }] }));
         }
         const raw = await readFixtureRequestBody(request);
+        const body = JSON.parse(raw);
+        const auxiliary = auxiliaryRequestReply(body);
+        if (auxiliary) {
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          return response.end(protocolStream(api, auxiliary));
+        }
         const snapshot = await new MainRequestStore(
           mainRequestPath(dashboard.workspaceRoot, taskId),
           taskId
         ).read();
-        received.push({ raw, path: request.url, body: JSON.parse(raw), snapshot });
+        received.push({ raw, path: request.url, body, snapshot });
         if (rejectNext) {
           rejectNext = false;
           response.writeHead(400, { "content-type": "application/json" });

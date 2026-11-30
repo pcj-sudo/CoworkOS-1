@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 test(
@@ -27,6 +28,8 @@ test(
       childExit,
       output = "";
     const model = await modelProtocolFixture("openai-completions", (body) => {
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) return auxiliary;
       const names = body.tools?.map((tool) => tool.function.name) || [];
       if (!names.includes("call_subagent")) {
         subagentCalls++;

@@ -10,6 +10,16 @@ import { autoInstallComponentsEnabled } from "../software/components/paths.js";
 import { createWebSearchSettings } from "./web-search-settings.js";
 import { createBlenderInstaller } from "../software/blender/installer.js";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { TaskEstimateStore } from "../runtime/task-estimate-store.js";
+import { createTaskCreationService } from "./task-creation-service.js";
+import { createTaskCompactionService } from "./task-compaction-service.js";
+import { createSessionImportUpgradeService } from "./session-import-upgrade-service.js";
+import { readImportedDisplayHistory } from "../runtime/session-import/imported-display-history.js";
+import { readCompactionSource } from "../runtime/session-import/compaction-source.js";
+import { createCoworkModel } from "../runtime/model-profile.js";
+import { createModelStreams } from "../runtime/model-provider.js";
+import { HttpError } from "./http.js";
 import { stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -36,8 +46,13 @@ import { availableModelIds } from "../runtime/model-catalog.js";
 import { atriaDataPaths } from "../../scripts/data-home.cjs";
 import { scienceEnvironmentEnv } from "../runtime/science-environment.js";
 import { createScienceSettings } from "./science-settings.js";
-import { messagesWithRuntimeHistory, readTaskRuntimeEvents } from "../runtime/conversation-history.js";
+import {
+  messagesWithRuntimeHistory,
+  readTaskConversationSnapshot,
+  compactTaskRuntimeEvents
+} from "../runtime/conversation-history.js";
 import { conversationMessages } from "../runtime/conversation-view.js";
+import { projectCodexConversation } from "../runtime/session-import/codex-conversation-view.js";
 import { MainRequestStore, mainRequestPath } from "../storage/main-request-store.js";
 import { CoordinatorRuntime } from "../runtime/coordinator-runtime.js";
 import { listJobs } from "../tools/jobs.js";
@@ -393,14 +408,31 @@ export function createDashboardApplication(
       ? await readJsonLines(join(taskWorkspace, taskId, "runs", runId, "run_events.jsonl"), 30)
       : [];
     const messageVersions = await readMessageVersions(taskWorkspace, taskId);
-    const runtimeEvents = versionRuntimeEvents(
-      await readTaskRuntimeEvents(taskWorkspace, taskId),
-      messageVersions
-    );
+    const snapshotEvents = await readTaskConversationSnapshot(taskWorkspace, taskId);
+    const runtimeEvents = compactTaskRuntimeEvents(versionRuntimeEvents(snapshotEvents, messageVersions));
+    const runtimeIndexPrefix = `runtime-${runId}-`;
+    const runtimeCursor = {
+      runId,
+      index: snapshotEvents.reduce((last, event) => {
+        const eventId = String(event.eventId ?? "");
+        return event.runId === runId && eventId.startsWith(runtimeIndexPrefix)
+          ? Math.max(last, Number(eventId.slice(runtimeIndexPrefix.length)))
+          : last;
+      }, -1)
+    };
     const artifacts = await listTaskArtifacts({ workspaceRoot: taskWorkspace, taskId, runId });
     const messages = messagesWithRuntimeHistory(
       conversationMessages(
-        await readJsonFile(join(taskWorkspace, taskId, "agents", "main", "context", "messages.json"), [])
+        await projectCodexConversation({
+          workspaceRoot: taskWorkspace,
+          taskId,
+          messages:
+            (await readImportedDisplayHistory(taskWorkspace, taskId)) ??
+            (await readJsonFile(
+              join(taskWorkspace, taskId, "agents", "main", "context", "messages.json"),
+              []
+            ))
+        })
       ),
       runtimeEvents
     );
@@ -483,12 +515,14 @@ export function createDashboardApplication(
     let editableMessage;
     let editableMessageError;
     try {
-      editableMessage = (await latestEditableMessage(taskWorkspace, taskId, runId))?.target;
+      editableMessage = (await latestEditableMessage(taskWorkspace, taskId, runId, snapshotEvents))?.target;
     } catch {
       editableMessageError = "原消息或附件记录无法校验，历史已保留，请重新添加有效附件并主动发送新消息。";
     }
+    const serializedView = JSON.stringify({ messages, runtimeEvents, events });
     return {
       task: taskListItem(location),
+      runEstimate: await new TaskEstimateStore(taskWorkspace).current(taskId, runId),
       workspaceRoot: location.projectDirectory,
       storageRoot: taskWorkspace,
       projectId: location.projectId,
@@ -497,6 +531,10 @@ export function createDashboardApplication(
       coordination,
       events,
       runtimeEvents,
+      runtimeEventsProjected: true,
+      runtimeCursor,
+      viewRevision: createHash("sha256").update(serializedView).digest("hex"),
+      viewBytes: Buffer.byteLength(serializedView),
       artifacts,
       messages,
       editableMessage,
@@ -586,7 +624,47 @@ export function createDashboardApplication(
     isTaskActive: (taskId) => activeRuns.has(taskId),
     isForegroundActive: () => runs.isBusy()
   });
+  const taskContextModel = async () => {
+    const baseUrl = runtimeValue("COWORK_API_BASE");
+    const apiKey = runtimeValue("COWORK_API_KEY");
+    if (!baseUrl || !apiKey) throw new HttpError(400, "请先配置模型连接，再构造上下文");
+    const env = runtimeSettingsEnv(runtimeConfig);
+    const api = configuredModelApi(env);
+    return {
+      model: createCoworkModel({
+        baseUrl,
+        api,
+        model: runtimeValue("COWORK_MODEL") || "glm-5.3",
+        thinkingFormat: configuredThinkingFormat(env),
+        maxTokens: configuredMainMaxTokens(env),
+        contextWindow: configuredContextWindow(env),
+        supportsImages: configuredSupportsImages(env),
+        supportsReasoningEffort: configuredSupportsReasoningEffort(env)
+      }),
+      streams: createModelStreams(api),
+      options: { apiKey }
+    };
+  };
+  const taskCreation = createTaskCreationService({
+    directory: workspaces,
+    withIdleProjectTasks: runs.withIdleProjectTasks,
+    forkDirectory: join(dirname(workspaces.projectCatalog.filePath), "task-workspaces"),
+    model: taskContextModel
+  });
+  const taskCompaction = createTaskCompactionService({
+    directory: workspaces,
+    withIdleProjectTasks: runs.withIdleProjectTasks,
+    readSource: readCompactionSource,
+    model: taskContextModel
+  });
+  const sessionImportUpgrade = createSessionImportUpgradeService({
+    directory: workspaces,
+    withIdleProjectTasks: runs.withIdleProjectTasks
+  });
   const routes: DashboardRoutePorts = {
+    sessionImportUpgrade,
+    taskCreation,
+    taskCompaction,
     userMemory,
     projectExperienceStore,
     watchers,

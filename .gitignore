@@ -37,3 +37,10 @@ src/software/cad/api-reference.generated.ts
 /vendor/pptist/*.tsbuildinfo
 
 /web/assets/markdown/generated/
+
+# Local environment secrets and generated sidebar evidence are not release source.
+.env
+.env.*
+!.env.example
+/e2e-sidebar-estimate.png
+/e2e-sidebar-estimate-560.png

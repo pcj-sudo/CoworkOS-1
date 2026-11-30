@@ -11,6 +11,7 @@ import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 import { finalAnswerIndex } from "../web/assets/conversation.js";
 import { HumanRequestStore } from "../dist/src/runtime/human.js";
 import { InboxStore } from "../dist/src/runtime/scheduler.js";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 async function until(read, condition, label) {
   let last;
@@ -71,7 +72,9 @@ async function fixture(t, handle, maxTurns = 20, env = {}) {
         send({}, calls?.length ? "tool_calls" : "stop");
         response.end("data: [DONE]\n\n");
       };
-      await handle(body, reply);
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) reply(auxiliary);
+      else await handle(body, reply);
     } catch (error) {
       output += String(error);
       response.destroy();

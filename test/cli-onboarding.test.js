@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readFile, writeFile, stat, rm } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply, auxiliaryRequestPurpose } from "./auxiliary-request.mjs";
 
 const exec = promisify(execFile);
 const entry = resolve(process.env.ATRIA_TEST_CLI_ENTRY || "scripts/atria.mjs");
@@ -123,11 +124,14 @@ test("CLI selects project configuration and reports malformed secrets without di
 
 test(
   "CLI from an external project uses the real Main and delegated Pi provider after initialization",
-  { timeout: 35000 },
+  // Several isolated CLI launches share this budget; each launch still has its own 25s limit.
+  { timeout: 90000 },
   async (t) => {
     const f = await fixture(t);
     const namesFor = (body) => body.tools?.map((tool) => tool.name ?? tool.function?.name) || [];
     const handle = (body) => {
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) return auxiliary;
       const names = namesFor(body);
       const history = body.input ?? body.messages;
       if (
@@ -169,6 +173,7 @@ test(
     for (const { path, body } of provider.requests) {
       assert.equal(path, "/v1/responses");
       assert.equal(body.stream, true);
+      if (auxiliaryRequestPurpose(body)) continue;
       assert.equal(body.max_output_tokens, 8192);
       assert.equal(body.reasoning, undefined);
     }
@@ -200,6 +205,7 @@ test(
     assert.ok(legacyProvider.requests.length > 0);
     for (const { path, body } of legacyProvider.requests) {
       assert.equal(path, "/v1/chat/completions");
+      if (auxiliaryRequestPurpose(body)) continue;
       assert.equal(body.max_completion_tokens, 8192);
     }
   }

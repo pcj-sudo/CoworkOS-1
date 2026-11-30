@@ -1,3 +1,4 @@
+import { auxiliaryRequestPurpose, auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -39,12 +40,16 @@ test(
       { text: "The independent reminder is registered." }
     ];
     let requests = 0;
+    const auxiliaries = [];
     const server = createServer(async (request, response) => {
-      for await (const _chunk of request) {
-        // Drain the actual Pi provider request before responding.
-      }
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const purpose = auxiliaryRequestPurpose(body);
+      if (purpose) auxiliaries.push({ purpose, body });
+      const reply = auxiliaryRequestReply(body) ?? replies[requests++] ?? { text: "Done." };
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.end(protocolStream("openai-completions", replies[requests++] ?? { text: "Done." }));
+      response.end(protocolStream("openai-completions", reply));
     });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -143,5 +148,11 @@ test(
     assert.equal(independent.isError, false, JSON.stringify(independent.result));
     assert.equal(independent.result.details.activated, true);
     assert.equal((await task()).activeRunId, firstTask.activeRunId);
+    await wait(
+      () => requests === 6 && auxiliaries.length === 4,
+      "both human requests and their independent sidecars"
+    );
+    assert.equal(auxiliaries.filter((item) => item.purpose === "title").length, 2);
+    assert.equal(auxiliaries.filter((item) => item.purpose === "estimate").length, 2);
   }
 );

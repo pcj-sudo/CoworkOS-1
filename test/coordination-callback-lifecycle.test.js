@@ -1,3 +1,5 @@
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
+import { protocolStream } from "./model-protocol-fixture.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -63,6 +65,12 @@ for (const alphaFails of [true, false]) {
           const chunks = [];
           for await (const chunk of request) chunks.push(chunk);
           const body = JSON.parse(Buffer.concat(chunks).toString());
+          const auxiliary = auxiliaryRequestReply(body);
+          if (auxiliary) {
+            response.writeHead(200, { "content-type": "text/event-stream" });
+            response.end(protocolStream("openai-completions", auxiliary));
+            return;
+          }
           const systems = body.messages
             .filter((message) => ["system", "developer"].includes(message.role))
             .map((message) => JSON.stringify(message.content))
@@ -235,7 +243,8 @@ for (const alphaFails of [true, false]) {
       const queue = JSON.parse(await readFile(queuePath, "utf8"));
       assert.deepEqual(
         queue.map((item) => item.status).sort(),
-        alphaFails ? ["completed", "failed"] : ["completed", "completed"]
+        alphaFails ? ["completed", "failed"] : ["completed", "completed"],
+        JSON.stringify(queue)
       );
       assert.ok(queue.every((item) => item.attempts === 1));
       const inboxPath = join(root, taskId, "runs", runId, "agents", "main", "inbox-store.json");

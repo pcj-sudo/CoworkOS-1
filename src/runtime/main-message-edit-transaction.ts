@@ -1,3 +1,4 @@
+import { mainSessionSelectionPath } from "./main-session-selection.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -49,7 +50,9 @@ async function read(root: string, taskId: string): Promise<EditTransaction | und
         value.retiredHumanRequests.some((id) => typeof id !== "string" || !/^[a-zA-Z0-9._-]+$/.test(id))))
   )
     throw new Error("编辑事务无法恢复，记录已保留。");
-  const expected = snapshotPaths(root, taskId);
+  const paths = snapshotPaths(root, taskId);
+  // Transactions written before generic selection did not snapshot this last file.
+  const expected = value.before.length === paths.length - 1 ? paths.slice(0, -1) : paths;
   if (
     value.before.length !== expected.length ||
     value.before.some(
@@ -70,7 +73,8 @@ function snapshotPaths(root: string, taskId: string) {
     context.memory,
     context.state,
     retry,
-    `${retry}.cleared`
+    `${retry}.cleared`,
+    mainSessionSelectionPath(root, taskId)
   ];
 }
 export async function beginMessageEditTransaction(

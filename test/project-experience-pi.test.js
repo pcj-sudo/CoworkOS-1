@@ -9,6 +9,7 @@ import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 import { ProjectExperienceStore } from "../dist/src/runtime/project-experience-store.js";
 import { readProjectExperienceEvidence } from "../dist/src/runtime/project-experience-evidence.js";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestPurpose, auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 test(
   "real Pi refreshes project experience and generated Skill scope across disable and project changes",
@@ -73,6 +74,8 @@ test(
     let step = 0;
     const failures = [];
     const provider = await modelProtocolFixture("openai-completions", async (body) => {
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) return auxiliary;
       try {
         const system = JSON.stringify(body.messages.filter((message) => message.role === "system"));
         const tool = [...body.messages].reverse().find((message) => message.role === "tool");
@@ -206,6 +209,6 @@ test(
       (await a.read()).pending.some((item) => item.taskId === "project-return"),
       "standalone finalized Run queued project learning"
     );
-    assert.equal(provider.requests.length, 6);
+    assert.equal(provider.requests.filter(({ body }) => !auxiliaryRequestPurpose(body)).length, 6);
   }
 );

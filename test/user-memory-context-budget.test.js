@@ -11,6 +11,7 @@ import { PiSession } from "../dist/src/runtime/pi-session.js";
 import { TraceRecorder } from "../dist/src/storage/trace-recorder.js";
 import { UserMemoryStore, userMemoryRevision } from "../dist/src/runtime/user-memory-store.js";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 const marker = "OPTIONAL_PERSONAL_MEMORY";
 const memory = `<user_memory>\n${marker}${"m".repeat(1600)}\n</user_memory>`;
@@ -177,7 +178,9 @@ test(
     await store.setEnabled(false);
     let phase = "baseline";
     let turn = 0;
-    const provider = await modelProtocolFixture("openai-completions", () => {
+    const provider = await modelProtocolFixture("openai-completions", (body) => {
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) return auxiliary;
       if (phase === "refresh" && turn++ === 0)
         return { name: "manage_user_memory", arguments: { action: "disable", quote: "关闭用户记忆" } };
       return { text: "Done" };

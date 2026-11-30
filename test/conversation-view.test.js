@@ -12,6 +12,101 @@ const update = (type, contentIndex, value = {}) => ({
   assistantMessageEvent: { type, contentIndex, ...value }
 });
 
+test("imported records use safe collapsed disclosures, preserving full bodies, raw data and genuine queries", () => {
+  const { document, state, render } = fixture("imported-history", "");
+  state.detail.runtimeEvents = [];
+  state.detail.runtime.active = false;
+  state.detail.task.status = "completed";
+  const body = '  <script>alert("x")</script>\n<script>not executable</script>\n' + "完整正文 ".repeat(2000);
+  const raw = '{"source":"<img src=x onerror=alert(1)>","full":"original"}';
+  const record = (kind, content = body, extra = {}) => ({
+    role: "assistant",
+    content,
+    historical: { kind, label: "source label", toolName: "run_command", transportRole: "user", ...extra }
+  });
+  const context = { ...record("context", body, { raw }), role: "user", id: "not-editable" };
+  state.detail.editableMessage = { messageId: "not-editable" };
+  const genuine = {
+    role: "user",
+    content: '{"format":"codex-historical-record-v1","source_role":"tool_result"}'
+  };
+  const messages = [
+    context,
+    genuine,
+    { role: "assistant", content: "调用之前的普通回复" },
+    record("tool-call"),
+    record("tool-result"),
+    record("reasoning"),
+    { role: "assistant", content: "普通的最终回答" },
+    record("notice", "缺失结果")
+  ];
+  render(messages);
+  assert.equal(document.querySelectorAll(".chat-message.user").length, 1);
+  assert.match(document.querySelector(".chat-message.user").textContent, /codex-historical-record-v1/);
+  assert.equal(document.querySelectorAll("[data-edit-message]").length, 0);
+  const details = [...document.querySelectorAll(".historical-details")];
+  assert.equal(details.length, 5);
+  assert.deepEqual(
+    [...document.querySelectorAll(".historical-message")].map((node) => node.dataset.historicalKind),
+    ["context", "tool-call", "tool-result", "reasoning", "notice"]
+  );
+  assert.equal(document.querySelector(".historical-message[data-answer-kind]"), null);
+  assert.equal(document.querySelector(".historical-message [data-edit-message]"), null);
+  assert.deepEqual(
+    details.map((node) => node.querySelector("summary").textContent),
+    ["历史环境", "run_command 历史调用", "run_command 历史结果", "历史思考", "导入记录"]
+  );
+  for (const detail of details) assert.equal(detail.hasAttribute("open"), false);
+  assert.equal(details[0].querySelector(".historical-copy").textContent, body);
+  assert.equal(details[0].querySelector(".historical-raw pre").textContent, raw);
+  assert.equal(details[0].querySelector(".historical-raw summary").textContent, "原始记录");
+  assert.equal(document.querySelector("script"), null);
+  assert.equal(document.querySelector("img[onerror]"), null);
+  assert.equal(document.querySelector('[data-answer-kind="final"]').textContent.includes(body), false);
+  assert.match(document.querySelector('[data-answer-kind="final"]').textContent, /普通的最终回答/);
+  const rows = [...document.querySelector("#conversation").children];
+  assert.ok(rows[0].classList.contains("historical-message"));
+  assert.ok(rows[2].textContent.includes("调用之前的普通回复"));
+  assert.ok(rows[3].textContent.includes("历史调用"));
+  assert.equal(document.querySelectorAll(".main").length, 2);
+  assert.ok(rows.at(-1).textContent.includes("缺失结果"));
+  details[0].open = true;
+  const rawDetails = details[0].querySelector(".historical-raw");
+  rawDetails.open = true;
+  render(messages);
+  assert.equal(document.querySelector(".historical-details"), details[0]);
+  assert.equal(details[0].open, true);
+  assert.equal(rawDetails.open, true);
+  render([record("context", body, { raw: body })]);
+  assert.equal(document.querySelector(".historical-raw"), null);
+  assert.equal(document.querySelector(".chat-message.user"), null);
+});
+
+test("checkpoint inputs sharing a timestamp do not replace each other during DOM reconciliation", () => {
+  const { document, render } = fixture("checkpoint-duplicate-timestamp", "");
+  const messages = [
+    {
+      role: "assistant",
+      content: "Historical context",
+      timestamp: 0,
+      historical: { kind: "context", label: "历史环境", transportRole: "user" }
+    },
+    { role: "user", content: "First source query", timestamp: 0 },
+    { role: "assistant", content: "First answer", timestamp: 0 },
+    { role: "user", content: "Second source query", timestamp: 0 }
+  ];
+  render(messages);
+  assert.deepEqual(
+    [...document.querySelectorAll(".chat-message.user")].map((node) => node.textContent),
+    ["First source query", "Second source query"]
+  );
+  render(messages.map((message) => ({ ...message })));
+  assert.deepEqual(
+    [...document.querySelectorAll(".chat-message.user")].map((node) => node.textContent),
+    ["First source query", "Second source query"]
+  );
+});
+
 test("a submitted human reply uses a compact disclosure and preserves its open state on refresh", () => {
   const { document, state, render } = fixture("human-answer-disclosure", "");
   const request = {

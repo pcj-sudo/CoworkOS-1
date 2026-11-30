@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
 import { ProjectExperienceStore } from "../dist/src/runtime/project-experience-store.js";
+import { auxiliaryRequestPurpose, auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 test(
   "real Dashboard project experience is private, revision checked, independently scoped and survives a directory move",
@@ -103,7 +104,10 @@ test(
   "real Main completion enqueues one durable reference without a foreground learning request",
   { timeout: 60000 },
   async (t) => {
-    const provider = await modelProtocolFixture("openai-completions", () => ({ text: "完成当前任务。" }));
+    const provider = await modelProtocolFixture(
+      "openai-completions",
+      (body) => auxiliaryRequestReply(body) ?? { text: "完成当前任务。" }
+    );
     const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
     t.after(async () => {
       await dashboard.stop();
@@ -156,6 +160,10 @@ test(
     assert.equal(ref.taskId, "project-intake");
     assert.equal(ref.runId, detail.task.activeRunId);
     assert.equal("messages" in ref, false);
-    assert.equal(provider.requests.length, 1, "quiet window prevents foreground extraction/review calls");
+    assert.equal(
+      provider.requests.filter(({ body }) => !auxiliaryRequestPurpose(body)).length,
+      1,
+      "quiet window prevents foreground extraction/review calls"
+    );
   }
 );

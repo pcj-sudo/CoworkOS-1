@@ -1,7 +1,12 @@
 import { ui } from "../ui/language.js";
 import { createConversationProjection } from "./conversation-projection.js";
 import { splitUploadedFiles } from "../uploaded-files.js";
-import { modelErrorDiagnostic, modelPolicyRejection, requestErrorMessage } from "../request-error.js";
+import {
+  importedContinuationError,
+  modelErrorDiagnostic,
+  modelPolicyRejection,
+  requestErrorMessage
+} from "../request-error.js";
 import { outstandingWork } from "../tool-lifecycle.js";
 import { presentToolCall } from "../tool-presentation.js";
 import {
@@ -10,7 +15,12 @@ import {
   assistantDisplayContent,
   normalizeReasoningDisplay
 } from "../activity.js";
-import { finalAnswerIndex, isMachineTurn, exchangeExecutionState } from "../conversation.js";
+import {
+  finalAnswerIndex,
+  isMachineTurn,
+  isHistoricalMessage,
+  exchangeExecutionState
+} from "../conversation.js";
 import { answeredRequestFor } from "../human-questions.js";
 import { renderMarkdown } from "../markdown.js";
 import { resolveArtifactLink } from "../artifacts.js";
@@ -46,7 +56,9 @@ function renderUserText(text, markdown) {
 
 function stoppedRequestFailure(task, detail, exchange, submitting) {
   if (detail?.runtime?.active || submitting || ["completed", "cancelled"].includes(task.status)) return;
-  const persisted = exchange?.messages.findLast((message) => message.role === "assistant");
+  const persisted = exchange?.messages.findLast(
+    (message) => message.role === "assistant" && !isHistoricalMessage(message)
+  );
   const streamed = exchange?.events
     .map((record) => (record?.type === "runtime_event" ? record.payload : record))
     .findLast(
@@ -77,6 +89,8 @@ function stoppedRequestFailure(task, detail, exchange, submitting) {
       showModelSettings: false
     };
   const raw = String((task.status === "failed" && task.lastError) || latest?.errorMessage || "");
+  const localImport = importedContinuationError(raw);
+  if (localImport) return localImport;
   const errorType = modelErrorDiagnostic(raw, terminal?.payload?.failure?.httpStatus);
   const policy = modelPolicyRejection(raw);
   if (policy)
@@ -154,7 +168,8 @@ export function createConversationView({
   edit,
   messageEdit,
   openSettings,
-  openArtifact
+  openArtifact,
+  compactCopy
 }) {
   const markdown = (source, options = {}) =>
     renderMarkdown(source, {
@@ -228,7 +243,7 @@ export function createConversationView({
     // Presentation repair applies only to assistant output. Original messages
     // remain durable and user-authored Markdown/code is never normalized.
     return (messages || []).map((message) =>
-      message.role === "assistant"
+      message.role === "assistant" && !isHistoricalMessage(message)
         ? { ...message, content: assistantDisplayContent(message.content, { includeRaw: true }) }
         : message
     );
@@ -257,7 +272,8 @@ export function createConversationView({
       ...(messages || []).filter(
         (message) =>
           !isMachineTurn(message) &&
-          (message.role === "user" ||
+          (isHistoricalMessage(message) ||
+            message.role === "user" ||
             (message.role === "assistant" &&
               (message.stopReason !== "toolUse" || visibleText(message.content).trim())))
       ),
@@ -275,6 +291,13 @@ export function createConversationView({
       exchanges[currentExchangeIndex],
       state.submittingTaskId === task.taskId
     );
+    if (state.detail?.loading && !all.length) {
+      scroll.innerHTML = `<div class="welcome-empty" role="status" aria-busy="true">${esc(ui("加载中…"))}</div>`;
+      lastMarkup = undefined;
+      historyMarkup.clear();
+      renderedEditTask = undefined;
+      return;
+    }
     if (!all.length && !failure && !messageEdit?.editingMessageId) {
       $("#conversation").innerHTML =
         task.monitoring?.scope === "background"
@@ -358,8 +381,27 @@ export function createConversationView({
             : finalAnswerIndex(exchange.messages, state.detail, isCurrent);
         const finalText = finalIndex >= 0 ? visibleText(exchange.messages[finalIndex].content).trim() : "";
         const historyKey = `${task.taskId}:${exchange.key}`;
+        // Imported transcripts without native runtime logs are already a timeline.
+        // Keep ordinary assistant messages at their own positions instead of
+        // moving them past intervening imported records into a final workflow.
+        const importedTimeline = !exchange.hasRuntimeEvents && exchange.messages.some(isHistoricalMessage);
+        const workflowEvents = importedTimeline
+          ? exchange.events.map((event) =>
+              event.message?.role === "assistant"
+                ? {
+                    ...event,
+                    message: {
+                      ...event.message,
+                      content: Array.isArray(event.message.content)
+                        ? event.message.content.filter((part) => part.type !== "text")
+                        : []
+                    }
+                  }
+                : event
+            )
+          : exchange.events;
         const workflow = renderLiveActivity(
-          exchange.events,
+          workflowEvents,
           active,
           finalIndex >= 0,
           finalText,
@@ -374,6 +416,25 @@ export function createConversationView({
         const rendered =
           exchange.messages
             .map((message, index) => {
+              if (isHistoricalMessage(message)) {
+                // Bypass assistant display repair/Markdown: every source character
+                // remains readable, including code, whitespace and markup examples.
+                const body = textContent(message.content);
+                const historical = message.historical;
+                const label =
+                  historical.kind === "context"
+                    ? ui("历史环境")
+                    : historical.kind === "tool-call"
+                      ? `${historical.toolName || ""} ${ui("历史调用")}`.trim()
+                      : historical.kind === "tool-result"
+                        ? `${historical.toolName || ""} ${ui("历史结果")}`.trim()
+                        : historical.kind === "reasoning"
+                          ? ui("历史思考")
+                          : ui("导入记录");
+                const key = `${historyKey}:historical:${index}:${historical.recordId || ""}`;
+                const raw = historical.raw;
+                return `<article class="chat-message historical-message" data-historical-kind="${esc(historical.kind)}" data-view-key="${esc(key)}"><div class="message-copy"><details class="historical-details" data-activity-key="${esc(key)}"><summary>${esc(label)}</summary><pre class="historical-copy activity-raw-copy">${esc(body)}</pre>${typeof raw === "string" && raw !== body ? `<details class="historical-raw" data-activity-key="${esc(`${key}:raw`)}"><summary>${esc(ui("原始记录"))}</summary><pre class="activity-raw-copy">${esc(raw)}</pre></details>` : ""}</details></div></article>`;
+              }
               const user = message.role === "user";
               const text = visibleText(message.content);
               if (!text.trim()) return "";
@@ -400,7 +461,10 @@ export function createConversationView({
                       : "";
                 return `<article class="chat-message user${editor ? " is-editing" : ""}" data-view-key="${esc(`${historyKey}:user:${message.id || index}`)}"><div class="message-copy"><div class="user-message-bubble">${status ? `<div class="message-meta">${status}</div>` : ""}<div class="markdown-body">${renderUserText(text, markdown)}</div>${editor}${editor ? messageEdit.actions?.(task.taskId, message.id) || "" : ""}</div>${!editor && editable ? ui`<div class="user-message-actions"><button type="button" class="app-button" data-edit-message="${esc(message.id)}" aria-label="编辑消息" title="编辑消息">${icon("pencil")}</button></div>` : ""}</div></article>`;
               }
-              if (index !== finalIndex) return "";
+              if (index !== finalIndex) {
+                if (!importedTimeline || message.role !== "assistant") return "";
+                return `<article class="chat-message main" data-view-key="${esc(`${historyKey}:assistant:${index}`)}"><div class="message-copy"><div class="markdown-body">${markdown(text)}</div></div></article>`;
+              }
               return `${index === workflowIndex ? workflow : ""}<article class="chat-message main" data-answer-kind="final"><div class="message-avatar atria-avatar"><img src="/assets/atria-symbol.png" alt="CoworkOS" /></div><div class="message-copy"><div class="message-meta">COWORKOS</div><div class="markdown-body">${markdown(text)}</div></div></article>`;
             })
             .join("") +
@@ -433,7 +497,7 @@ export function createConversationView({
         ? `<article class="chat-message user is-editing" data-view-key="${esc(`${task.taskId}:restored-edit`)}"><div class="message-copy"><div class="user-message-bubble">${restoredEditor}${messageEdit.actions?.(task.taskId, messageEdit.editingMessageId) || ""}</div></div></article>`
         : "") +
       (failure
-        ? ui`<div class="request-error" role="alert" data-recovery-task="${esc(task.taskId)}"><strong>${esc(failure.title)}</strong>${failure.errorType ? ui`<p data-error-type>错误类型：${esc(failure.errorType)}</p>` : ""}<p>${esc(failure.message)} ${all.length ? ui("你发送的内容和已有过程已保留。") : ""}${failure.suggestRetry === false ? "" : ui("可以手动重试继续。")}</p><div class="request-error-actions"><button data-retry-request type="button">重试</button>${failure.showModelSettings ? ui('<button data-error-settings type="button">检查模型连接</button>') : ""}</div></div>`
+        ? ui`<div class="request-error" role="alert" data-recovery-task="${esc(task.taskId)}"><strong>${esc(failure.title)}</strong>${failure.errorType ? ui`<p data-error-type>错误类型：${esc(failure.errorType)}</p>` : ""}<p>${esc(failure.message)} ${all.length ? ui("你发送的内容和已有过程已保留。") : ""}${failure.suggestRetry === false ? "" : ui("可以手动重试继续。")}</p>${failure.showRetry === false && !failure.showModelSettings && !(failure.canCompactCopy && compactCopy) ? "" : ui`<div class="request-error-actions">${failure.showRetry === false ? "" : ui('<button data-retry-request type="button">重试</button>')}${failure.showModelSettings ? ui('<button data-error-settings type="button">检查模型连接</button>') : ""}${failure.canCompactCopy && compactCopy ? ui('<button data-compact-copy type="button">创建压缩副本</button>') : ""}</div>`}</div>`
         : "");
     if (lastMarkup !== markup) {
       reconcileMarkup(scroll, markup);
@@ -451,6 +515,13 @@ export function createConversationView({
           if (ownsRecovery()) action();
         });
       }
+      const compactButton = scroll.querySelector("[data-compact-copy]");
+      if (compactButton)
+        compactButton.onclick = () => {
+          const sourceId = compactButton.closest("[data-recovery-task]")?.dataset.recoveryTask;
+          if (sourceId && state.selected === sourceId && state.detail?.task?.taskId === sourceId)
+            compactCopy?.(sourceId);
+        };
       scroll.querySelectorAll("[data-message-artifact]").forEach((link) => {
         if (boundNodes.has(link)) return;
         boundNodes.add(link);

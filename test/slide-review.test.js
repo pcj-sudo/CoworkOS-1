@@ -353,7 +353,7 @@ test("cancelling a running batch stops in-flight protocol requests and never sta
   }
 });
 
-test("exact absolute render paths work inside the tool root while outside paths still fail", async () => {
+test("batch review retains its boundary while trusted file tools accept absolute image paths", async () => {
   const x = await setup(1);
   try {
     const tool = createSlideReviewTool({
@@ -366,7 +366,9 @@ test("exact absolute render paths work inside the tool root while outside paths 
       reportPath: join(x.root, "review.json")
     });
     assert.equal(r.summary.pass, 1);
-    const direct = createBuiltinTools({ rootDirectory: x.root, supportsImages: true });
+    const directRoot = join(x.root, "direct-tools");
+    await mkdir(directRoot);
+    const direct = createBuiltinTools({ rootDirectory: directRoot, supportsImages: true });
     assert.equal(
       (await direct.get("read_image").execute({ path: join(x.root, x.slides[0].path) })).content[1].type,
       "image"
@@ -375,7 +377,8 @@ test("exact absolute render paths work inside the tool root while outside paths 
       () => tool.execute({ slides: [{ path: "/etc/passwd" }], reportPath: "other.json" }),
       /escapes/
     );
-    await assert.rejects(() => direct.get("read_image").execute({ path: "/etc/passwd" }), /escapes/);
+    await writeFile(join(directRoot, "invalid.png"), "not an image");
+    await assert.rejects(() => direct.get("read_image").execute({ path: "invalid.png" }), /header/);
   } finally {
     await rm(x.root, { recursive: true, force: true });
   }

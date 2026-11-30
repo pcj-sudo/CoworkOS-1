@@ -21,6 +21,8 @@ import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
+import { RUN_ESTIMATE_INSTRUCTION } from "../dist/src/domain/run-estimate.js";
+import { titleInstructions } from "../dist/src/runtime/task-title-service.js";
 import { projectAtriaSystemMessage } from "../dist/src/domain/agent-identity.js";
 import { createSessionExport } from "../dist/src/storage/session-export.js";
 import { exportCliSession } from "../scripts/cli-session-export.mjs";
@@ -621,14 +623,45 @@ test("start help belongs to CoworkOS and offline export rejects unsupported form
   await assert.rejects(f.run(["start", "--mode", "json", "--export", f.sessionPath]), /不能与运行参数混用/);
 });
 
+// Sidecars share the full Main prefix; only their exact final instruction distinguishes them.
+function auxiliaryReply(body) {
+  const last = body.messages?.at(-1);
+  if (last?.role !== "user") return undefined;
+  const text =
+    typeof last.content === "string"
+      ? last.content
+      : Array.isArray(last.content)
+        ? last.content.map((part) => (part.type === "text" ? part.text : "")).join("")
+        : "";
+  if (text === RUN_ESTIMATE_INSTRUCTION) return "60";
+  const title = text.match(/当前标题：("(?:[^"\\]|\\.)*")。/u);
+  if (title && text === titleInstructions(JSON.parse(title[1]))) return "NA";
+  return undefined;
+}
+
+test("contract model classifies only an exact final auxiliary instruction", () => {
+  const user = (content) => ({ role: "user", content });
+  for (const [instruction, reply] of [
+    [RUN_ESTIMATE_INSTRUCTION, "60"],
+    [titleInstructions('A "quoted" title'), "NA"]
+  ]) {
+    assert.equal(auxiliaryReply({ messages: [user("Main query"), user(instruction)] }), reply);
+    assert.equal(auxiliaryReply({ messages: [user([{ type: "text", text: instruction }])] }), reply);
+    assert.equal(auxiliaryReply({ messages: [user(instruction), user("Main query")] }), undefined);
+    assert.equal(auxiliaryReply({ messages: [user(`Quoted instruction: ${instruction}`)] }), undefined);
+  }
+});
+
 async function modelFixture(f) {
   const requests = [];
   const server = createServer(async (request, response) => {
     let raw = "";
     for await (const chunk of request) raw += chunk;
-    requests.push(JSON.parse(raw));
+    const body = JSON.parse(raw);
+    const auxiliary = auxiliaryReply(body);
+    if (auxiliary === undefined) requests.push(body);
     response.writeHead(200, { "content-type": "text/event-stream" });
-    response.end(protocolStream("openai-completions", { text: "CoworkOS fixture result." }));
+    response.end(protocolStream("openai-completions", { text: auxiliary ?? "CoworkOS fixture result." }));
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");

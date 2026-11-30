@@ -104,7 +104,7 @@ test("HTTP failures are bounded and do not reveal provider response bodies", asy
   assert.equal(calls, 2);
 });
 
-test("image paths reject outside symlinks in both work and task scopes", async (t) => {
+test("trusted work image symlinks resolve while shared task image scope remains bounded", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "atria-image-boundary-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const work = join(root, "work"),
@@ -121,7 +121,7 @@ test("image paths reject outside symlinks in both work and task scopes", async (
     workspaceDirectory: task,
     supportsImages: true
   }).get("read_image");
-  await assert.rejects(tool.execute({ path: "linked.png" }), /escapes/);
+  assert.equal((await tool.execute({ path: "linked.png" })).content[1].type, "image");
   await assert.rejects(tool.execute({ path: "linked-directory/dummy.png", scope: "task" }), /escapes/);
   assert.equal((await tool.execute({ path: "pixel.png" })).content[1].type, "image");
   assert.equal((await tool.execute({ path: "pixel.png", scope: "task" })).details.scope, "task");

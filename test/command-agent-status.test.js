@@ -109,18 +109,18 @@ test("a successful test command remains successful with exit zero", async (t) =>
   assert.match(f.message.details.stdout, /fixture passed/);
 });
 
-test("run_tests explains directory ownership and still rejects absolute cwd", async (t) => {
-  const f = await fixture(t, "run_tests", (root) => ({
+test("run_tests explains local directory ownership and rejects invalid cwd", async (t) => {
+  const f = await fixture(t, "run_tests", {
     command: process.execPath,
     args: ["-e", "console.log('unreachable')"],
-    cwd: root
-  }));
+    cwd: ""
+  });
   assert.equal(f.message.isError, true);
   assert.equal(toolExecutionFailed(f.end), true);
-  assert.match(f.message.content[0].text, /path must be relative/);
+  assert.match(f.message.content[0].text, /path must be a non-empty string/);
   const schema = f.requests[0].tools.find((tool) => tool.function.name === "run_tests").function.parameters;
-  assert.match(schema.properties.cwd.description, /Relative/);
-  assert.match(schema.properties.cwd.description, /Agent's working directory/);
+  assert.match(schema.properties.cwd.description, /[Aa]bsolute/);
+  assert.match(schema.properties.cwd.description, /project/);
 });
 
 test("a user business payload named failed does not become a runtime tool exception", async (t) => {

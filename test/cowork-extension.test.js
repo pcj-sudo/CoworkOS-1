@@ -186,7 +186,10 @@ test("call_subagent keeps task/mode required, scopes resources optionally, and t
       "extension regression",
       "follow-ups must preserve the conversation title"
     );
-    const injected = await pi.handlers.get("before_agent_start")({ systemPrompt: "Original system rules" });
+    const injected = await pi.handlers.get("before_agent_start")({
+      systemPrompt: "Original system rules",
+      prompt: "extension regression"
+    });
     assert.ok(injected.systemPrompt.startsWith("Original system rules"));
     assert.ok(injected.systemPrompt.includes(join(root, taskId, "artifacts")));
     assert.ok(injected.systemPrompt.includes("用户选择的项目目录"));
@@ -195,7 +198,13 @@ test("call_subagent keeps task/mode required, scopes resources optionally, and t
     assert.ok(injected.systemPrompt.includes("outputFiles"));
     const tool = pi.tools.get("call_subagent");
     assert.ok(tool, "extension must register call_subagent");
-    assert.deepEqual(Object.keys(tool.parameters.properties), ["task", "attachments", "resources", "mode"]);
+    assert.deepEqual(Object.keys(tool.parameters.properties), [
+      "backendId",
+      "task",
+      "attachments",
+      "resources",
+      "mode"
+    ]);
     assert.deepEqual(tool.parameters.required, ["task", "mode"]);
     assert.equal(tool.parameters.additionalProperties, false);
 

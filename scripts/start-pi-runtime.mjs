@@ -173,26 +173,44 @@ export async function startPi({ uiCompatibility } = {}) {
         if (error.message === `unknown task: ${taskId}`) return undefined;
         throw error;
       });
+      if (task?.contextPreparation) {
+        if (task.contextPreparation.status !== "ready")
+          throw new Error("任务准备尚未完成，请先在 CoworkOS 中重试准备后再启动。");
+        if (task.contextPreparation.contextId) {
+          try {
+            const { readConstructedTaskContext } =
+              await import("../dist/src/runtime/task-context-construction.js");
+            const prepared = await readConstructedTaskContext(resolve(workspaceRoot, taskId));
+            if (!prepared || prepared.contextId !== task.contextPreparation.contextId)
+              throw new Error("prepared context unavailable");
+          } catch {
+            // Do not expose stored content, source paths or provider diagnostics.
+            throw new Error("任务上下文缺失或已损坏，请先在 CoworkOS 中重新准备后再启动。");
+          }
+        }
+      }
       if (task?.projectId && task.projectCatalogPath) {
         const { GlobalProjectCatalog } = await import("../dist/src/workspace/project-catalog.js");
         const { beginProjectExecution } = await import("../dist/src/workspace/project-execution.js");
         await new GlobalProjectCatalog(task.projectCatalogPath).withProjectLock(
           task.projectId,
           async (project) => {
-            projectDirectory = project.projectDirectory;
+            projectDirectory = task.executionWorkspaceRoot ?? project.projectDirectory;
             projectExecution = await beginProjectExecution(workspaceRoot, taskId);
           }
         );
         projectExecutionTimer = setInterval(() => void projectExecution.refresh().catch(() => {}), 10_000);
         projectExecutionTimer.unref();
-        if (selectedSession.sessionPath) {
-          const { alignSelectedTaskSession } = await import("./main-session.mjs");
-          selectedSession.sessionPath = await alignSelectedTaskSession(
-            selectedSession.sessionPath,
-            selectedSession.sessionDirectory,
-            projectDirectory
-          );
-        }
+      }
+      if (selectedSession.sessionPath) {
+        const { alignSelectedTaskSession } = await import("./main-session.mjs");
+        selectedSession.sessionPath = await alignSelectedTaskSession(
+          selectedSession.sessionPath,
+          selectedSession.sessionDirectory,
+          projectDirectory,
+          workspaceRoot,
+          taskId
+        );
       }
     } catch (error) {
       await projectExecution?.release().catch(() => {});
@@ -202,6 +220,20 @@ export async function startPi({ uiCompatibility } = {}) {
     const sessionDirectoryArg = optionArgs.lastIndexOf("--session-dir");
     if (
       !cliLaunch &&
+      explicitTaskId &&
+      !optionArgs.some((arg) => ["--no-session", "--session", "--resume", "-r", "--fork"].includes(arg))
+    ) {
+      const { alignMainSessionSelection } = await import("../dist/src/runtime/main-session-selection.js");
+      const selection = await alignMainSessionSelection(workspaceRoot, explicitTaskId, projectDirectory);
+      if (selection)
+        selectedSession = {
+          sessionPath: selection.sessionFile,
+          sessionDirectory: resolve(workspaceRoot, explicitTaskId, "sessions/main/pi")
+        };
+    }
+    if (
+      !cliLaunch &&
+      !selectedSession.sessionPath &&
       explicitTaskId &&
       (optionArgs.includes("--continue") || optionArgs.includes("-c")) &&
       !optionArgs.some((arg) =>
@@ -216,8 +248,15 @@ export async function startPi({ uiCompatibility } = {}) {
         projectDirectory,
         resolve(workspaceRoot, explicitTaskId, "agents/main/context/messages.json")
       );
-      await alignTaskSessionDirectory(userArgs[sessionDirectoryArg + 1], projectDirectory);
-      if (process.env.COWORK_MAIN_CONTINUATION) {
+      const aligned = await alignTaskSessionDirectory(
+        userArgs[sessionDirectoryArg + 1],
+        projectDirectory,
+        workspaceRoot,
+        explicitTaskId
+      );
+      if (aligned)
+        selectedSession = { sessionPath: aligned, sessionDirectory: userArgs[sessionDirectoryArg + 1] };
+      else if (process.env.COWORK_MAIN_CONTINUATION) {
         const { restorePendingTaskInput } = await import("./main-session.mjs");
         await restorePendingTaskInput(
           userArgs[sessionDirectoryArg + 1],
@@ -242,6 +281,15 @@ export async function startPi({ uiCompatibility } = {}) {
         projectDirectory,
         process.env.COWORK_MAIN_CONTINUATION,
         userArgs[dashboardSessionIndex + 1]
+      );
+    }
+    if (!cliLaunch && selectedSession.sessionPath && process.env.COWORK_MAIN_CONTINUATION) {
+      const { restorePendingTaskInput } = await import("./main-session.mjs");
+      await restorePendingTaskInput(
+        selectedSession.sessionDirectory,
+        projectDirectory,
+        process.env.COWORK_MAIN_CONTINUATION,
+        selectedSession.sessionPath
       );
     }
     // Freeze the chosen file: discovery and Pi must never race into two different sessions.

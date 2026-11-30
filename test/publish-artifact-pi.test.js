@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 import { listTaskArtifacts, resolveTaskArtifact } from "../dist/src/workspace/artifact-store.js";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
+import { protocolStream } from "./model-protocol-fixture.mjs";
 
 test(
   "real Main publishes an external PPT to the canonical task directory and fails honestly for missing files",
@@ -28,11 +30,19 @@ test(
     let requests = 0,
       child,
       output = "";
+    const mainRequests = [];
     const failures = [];
     const server = createServer(async (req, res) => {
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const request = JSON.parse(raw);
+      const auxiliary = auxiliaryRequestReply(request);
+      if (auxiliary) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(protocolStream("openai-completions", auxiliary));
+        return;
+      }
+      mainRequests.push(request);
       const step = ++requests;
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (delta, finish_reason = null) =>

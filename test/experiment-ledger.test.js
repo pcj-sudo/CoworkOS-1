@@ -115,6 +115,7 @@ test("the ledger adds no tools for Main to operate", async (t) => {
   }
   assert.deepEqual(pi.tools.get("call_subagent").parameters.required, ["task", "mode"]);
   assert.deepEqual(Object.keys(pi.tools.get("call_subagent").parameters.properties), [
+    "backendId",
     "task",
     "attachments",
     "resources",

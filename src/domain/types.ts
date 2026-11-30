@@ -107,21 +107,13 @@ export interface TaskCompletion {
   verifiedAt?: string;
 }
 
-/**
- * What Agents on this Task are allowed to do beyond their private directory.
- *
- * Capabilities are granted per Task, after the work is understood, rather than
- * configured per process before it starts: one workspace holds a Task that
- * writes a report and a Task that rewrites a pipeline, and the first has no
- * business holding the second's permissions. The grant is durable and
- * auditable, so what an Agent was allowed to do is answerable after the fact.
- */
+/** Durable Task job/retry settings, including legacy file-access metadata. */
 export interface TaskCapabilities {
-  /** Agents may edit the user's project, not only their own directory. */
+  /** Legacy metadata; local file access no longer depends on this flag. */
   projectWrite?: boolean;
-  /** Commands run through a shell, enabling pipes, redirection and backgrounding. */
+  /** Legacy metadata; command invocation, not this flag, selects shell or argv execution. */
   shell?: boolean;
-  /** Paths that stay read-only, relative to the project. The scorer belongs here. */
+  /** Legacy evaluation metadata; not enforced by local file tools. */
   evalPaths?: string[];
   /** Long jobs are expected, so a command is supervised rather than deadlined. */
   longRunning?: boolean;
@@ -153,6 +145,16 @@ export interface TaskRecord {
   status: TaskStatus;
   goal?: string;
   title?: string;
+  titleChange?: import("./task-title.js").TitleChange;
+  titleHistory?: import("./task-title.js").TitleHistoryEntry[];
+  titleFork?: { parentTaskId: string; atEntryId: string; kind: "workspace"; createdAt: string };
+  /** Independent working copy; project membership and history storage remain unchanged. */
+  executionWorkspaceRoot?: string;
+  contextPreparation?: { status: "preparing" | "ready" | "failed"; error?: string; contextId?: string };
+  /** Human/run activity, independent of derived title and list metadata. */
+  lastActivityAt?: string;
+  /** Invalidates older model suggestions after a new query, manual rename or undo. */
+  titleRequestId?: string;
   pinned?: boolean;
   archived?: boolean;
   /** Model id selected for the task's Main runs. */

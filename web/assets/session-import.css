@@ -1,0 +1,296 @@
+.session-import-card {
+  width: min(720px, calc(100vw - 32px));
+  padding: 24px;
+  color: var(--ui-text);
+}
+.session-import-heading,
+.session-import-actions,
+.session-import-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.session-import-heading {
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.session-import-heading h2 {
+  margin: 0;
+}
+.session-import-card button {
+  padding: 7px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-panel);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.session-import-card button:hover:not(:disabled) {
+  background: var(--ui-accent-soft);
+}
+.session-import-card button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.session-import-card [data-import-close] {
+  font-size: 20px;
+  border: 0;
+  padding: 0 5px;
+}
+.session-import-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-size: var(--ui-type-control);
+}
+.session-import-field input,
+.session-import-field select,
+.session-import-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: var(--ui-panel);
+  color: inherit;
+  font: inherit;
+}
+.session-import-field textarea {
+  resize: vertical;
+}
+.session-import-check {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: var(--ui-type-control);
+}
+.session-import-check input {
+  flex: 0 0 auto;
+  margin-top: 3px;
+}
+.session-import-targets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 18px;
+}
+.session-import-workspace,
+.session-import-notice,
+.session-import-summary {
+  color: var(--ui-muted);
+  font-size: var(--ui-type-caption);
+  overflow-wrap: anywhere;
+}
+.session-import-notice {
+  margin: 18px 0;
+}
+.session-import-quality {
+  margin-top: 16px;
+  font-size: var(--ui-type-control);
+}
+.session-import-card summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.session-import-actions {
+  flex-wrap: wrap;
+}
+.session-import-card [data-import-status] {
+  font-size: var(--ui-type-control);
+  overflow-wrap: anywhere;
+}
+.session-import-toolbar {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.session-import-search {
+  flex: 1;
+}
+.session-import-archived {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--ui-muted);
+  font-size: var(--ui-type-control);
+}
+.session-import-toolbar button {
+  flex: 0 0 auto;
+  min-height: 38px;
+}
+.session-import-browser {
+  border-bottom: 1px solid var(--ui-border);
+  padding-bottom: 16px;
+}
+.session-import-empty {
+  padding: 20px 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-type-control);
+}
+.session-import-locations {
+  margin-top: 10px;
+  color: var(--ui-muted);
+  font-size: var(--ui-type-caption);
+}
+.session-import-locations pre {
+  margin-bottom: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.session-import-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  max-height: 34vh;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.session-import-project {
+  border-top: 1px solid var(--ui-border);
+}
+.session-import-project-heading {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  padding: 12px 0;
+}
+.session-import-project-heading > input {
+  margin-top: 5px;
+  flex: 0 0 auto;
+}
+.session-import-project-heading [data-import-group-toggle] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 4px 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+.session-import-project-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.session-import-project-count,
+.session-import-project-path {
+  color: var(--ui-muted);
+  font-size: var(--ui-type-caption);
+}
+.session-import-project-path {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.session-import-project-chevron {
+  transform: rotate(-90deg);
+}
+[aria-expanded="true"] .session-import-project-chevron {
+  transform: none;
+}
+.session-import-project-sessions {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 21px;
+}
+.session-import-project-sessions[hidden] {
+  display: none;
+}
+.session-import-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--ui-border);
+}
+.session-import-selection {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  align-items: start;
+}
+.session-import-name {
+  overflow-wrap: anywhere;
+}
+.session-import-state {
+  color: var(--ui-muted);
+  font-size: var(--ui-type-caption);
+}
+.session-import-summary {
+  grid-column: 1 / -1;
+}
+.session-import-row-actions {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
+.session-import-versions {
+  min-width: 0;
+  width: 100%;
+  color: var(--ui-muted);
+  font-size: var(--ui-type-caption);
+}
+.session-import-versions select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 8px;
+  min-height: 36px;
+  font: inherit;
+}
+.session-import-report {
+  margin-top: 20px;
+  border-top: 1px solid var(--ui-border);
+  padding-top: 12px;
+}
+.session-import-report dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 16px;
+  font-size: var(--ui-type-control);
+}
+.session-import-report dt {
+  color: var(--ui-muted);
+}
+.session-import-report dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.session-import-report details {
+  margin: 10px 0;
+}
+.session-import-report pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--ui-type-caption);
+  max-height: 50vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+}
+@media (max-width: 540px) {
+  .session-import-card {
+    padding: 18px;
+  }
+  .session-import-toolbar {
+    flex-wrap: wrap;
+  }
+  .session-import-search {
+    flex-basis: 100%;
+  }
+  .session-import-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .session-import-state {
+    padding-left: 21px;
+  }
+  .session-import-targets {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+}

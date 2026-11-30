@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { protocolStream } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { MainRequestStore, mainRequestPath } from "../dist/src/storage/main-request-store.js";
 
 for (const api of ["openai-completions", "openai-responses"]) {
@@ -29,6 +30,11 @@ for (const api of ["openai-completions", "openai-responses"]) {
         let raw = "";
         for await (const chunk of request) raw += chunk;
         const body = JSON.parse(raw);
+        const auxiliary = auxiliaryRequestReply(body);
+        if (auxiliary) {
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          return response.end(protocolStream(api, auxiliary));
+        }
         requests.push(body);
         const history = JSON.stringify(body.input ?? body.messages);
         const reply = (value) => {

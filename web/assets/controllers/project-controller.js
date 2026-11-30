@@ -1,7 +1,29 @@
 import { ui } from "../ui/language.js";
 import { icon } from "../ui/icons.js";
+import { createTaskEstimateController } from "./task-estimate-controller.js";
 import { createModal } from "../ui/modal.js";
 import { escapeHtml as esc } from "../workbench/html.js";
+
+const busy = (item) => ["running", "leased", "queued"].includes(item.status);
+const timestamp = (value) => Date.parse(value) || 0;
+export function navigationActivity(item, now = Date.now()) {
+  const ownTime = item.activity?.lastActiveAt || item.lastActivityAt || item.updatedAt || item.createdAt;
+  const lastActiveAt =
+    item.activity?.lastActiveAt ||
+    [
+      ownTime,
+      ...(item.tasks || []).map(
+        (task) => task.activity?.lastActiveAt || task.lastActivityAt || task.updatedAt || task.createdAt
+      )
+    ]
+      .filter(Boolean)
+      .sort((a, b) => timestamp(b) - timestamp(a))[0];
+  if (busy(item) || item.tasks?.some(busy)) return { state: "active", lastActiveAt };
+  if (["active", "faded", "archived"].includes(item.activity?.state)) return item.activity;
+  if (item.archived) return { state: "archived", lastActiveAt, archivedAt: item.archivedAt };
+  const age = lastActiveAt ? now - timestamp(lastActiveAt) : 0;
+  return { state: age >= 7 * 86400000 ? "archived" : age >= 3 * 86400000 ? "faded" : "active", lastActiveAt };
+}
 
 /** Project navigation, directory settings and creation do not mutate conversation drafts. */
 export function createProjectController({
@@ -28,7 +50,72 @@ export function createProjectController({
 }) {
   let dialog,
     dialogEpoch = 0,
-    saving = false;
+    saving = false,
+    titleExpiryTimer,
+    disposed = false;
+  const undoingTitles = new Set();
+  const estimateClock = createTaskEstimateController();
+  const syncEstimates = (root) =>
+    estimateClock.sync(root, [...projects().flatMap((project) => project.tasks || []), ...state.tasks]);
+  let showArchived = false,
+    archiveSort = "archivedAt";
+  const activity = (item) => navigationActivity(item);
+  const compare = (a, b) => {
+    const aa = activity(a),
+      bb = activity(b);
+    if (showArchived)
+      return timestamp(bb[archiveSort] || bb.lastActiveAt) - timestamp(aa[archiveSort] || aa.lastActiveAt);
+    return (
+      Number(aa.state === "faded") - Number(bb.state === "faded") ||
+      Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+    );
+  };
+  const pendingTitle = (task) =>
+    task.titleChange?.id && Date.parse(task.titleChange.expiresAt) > Date.now() ? task.titleChange : null;
+  function scheduleTitleExpiry() {
+    clearTimeout(titleExpiryTimer);
+    titleExpiryTimer = undefined;
+    if (disposed) return;
+    const deadlines = [...state.tasks, ...projects().flatMap((project) => project.tasks || [])]
+      .filter(pendingTitle)
+      .map((task) => Date.parse(task.titleChange.expiresAt));
+    if (deadlines.length)
+      titleExpiryTimer = setTimeout(
+        render,
+        Math.min(2147483647, Math.max(1, Math.min(...deadlines) - Date.now()))
+      );
+  }
+  async function undoTitle(taskId) {
+    const task = state.tasks.find((entry) => entry.taskId === taskId);
+    const change = task && pendingTitle(task);
+    if (!change || undoingTitles.has(taskId)) return;
+    undoingTitles.add(taskId);
+    render();
+    try {
+      const updated = await api(`/api/tasks/${encodeURIComponent(taskId)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ undoTitleChange: change.id })
+      });
+      // Only merge title fields: a concurrent SSE refresh may carry newer run state.
+      const merge = (entry) =>
+        entry.taskId === taskId &&
+        entry.titleChange?.id === change.id &&
+        entry.title === task.title &&
+        (!updated.updatedAt || !entry.updatedAt || updated.updatedAt >= entry.updatedAt)
+          ? { ...entry, title: updated.title, titleChange: updated.titleChange }
+          : entry;
+      state.tasks = state.tasks.map(merge);
+      state.projects = projects().map((project) => ({ ...project, tasks: (project.tasks || []).map(merge) }));
+      if (localTasks.has(taskId)) localTasks.set(taskId, merge(localTasks.get(taskId)));
+      onUpdated(updated);
+    } catch (failure) {
+      showToast(failure.message || ui("撤回标题更改失败"));
+    } finally {
+      undoingTitles.delete(taskId);
+      if (!disposed) render();
+    }
+  }
   const localProjects = new Map(),
     localTasks = new Map();
   const selectedKey = "atria.selected-project.v1";
@@ -39,24 +126,29 @@ export function createProjectController({
   }
   const projects = () => state.projects || [];
   const taskLabel = (task) =>
-    `<span class="conversation-item-title"><span class="conversation-title-text">${task.pinned ? "★ " : ""}${esc(conversationTitle(task))}</span>${["running", "leased", "waiting", "queued"].includes(task.status) ? `<span class="conversation-activity" data-state="${task.status}" aria-hidden="true"></span>` : ""}${isUnread(task.taskId) ? ui('<span class="conversation-unread" role="img" aria-label="未读"></span>') : ""}</span>`;
+    `<span class="conversation-item-title"><span class="conversation-title-text ${pendingTitle(task) ? "is-title-pending" : ""}">${task.pinned ? "★ " : ""}${esc(conversationTitle(task))}</span>${["running", "leased", "waiting", "queued"].includes(task.status) ? `<span class="conversation-activity" data-state="${task.status}" aria-hidden="true"></span>` : ""}${isUnread(task.taskId) ? ui('<span class="conversation-unread" role="img" aria-label="未读"></span>') : ""}</span>`;
   const taskRow = (task) =>
-    ui`<div class="conversation-row"><button class="conversation-item ${task.taskId === state.selected ? "active" : ""} ${isUnread(task.taskId) ? "is-unread" : ""}" data-task="${esc(task.taskId)}" title="${esc(conversationTitle(task))}" aria-description="${esc(stateText(task.status || "created"))}" ${task.taskId === state.selected ? 'aria-current="page"' : ""}>${taskLabel(task)}</button><button class="conversation-menu" type="button" data-session-menu="${esc(task.taskId)}" aria-label="会话菜单：${esc(conversationTitle(task))}" title="会话菜单" aria-haspopup="menu" aria-controls="session-menu">${icon("more")}</button></div>`;
-  const visibleTask = (task) => !task.archived && isTaskVisible(task);
+    ui`<div class="conversation-row ${activity(task).state === "faded" ? "is-faded" : ""}"><button class="conversation-item ${task.taskId === state.selected ? "active" : ""} ${isUnread(task.taskId) ? "is-unread" : ""}" data-task="${esc(task.taskId)}" title="${esc(conversationTitle(task))}" aria-description="${esc(stateText(task.status || "created"))}" ${task.taskId === state.selected ? 'aria-current="page"' : ""}>${taskLabel(task)}<span class="conversation-item-meta task-run-estimate" data-task-estimate="${esc(task.taskId)}" hidden></span></button>${pendingTitle(task) ? ui`<button class="conversation-title-undo" type="button" data-undo-title="${esc(task.taskId)}" aria-label="撤回标题更改" title="撤回标题更改" ${undoingTitles.has(task.taskId) ? "disabled" : ""}>${icon("undo")}</button>` : ""}<button class="conversation-menu" type="button" data-session-menu="${esc(task.taskId)}" aria-label="会话菜单：${esc(conversationTitle(task))}" title="会话菜单" aria-haspopup="menu" aria-controls="session-menu">${icon("more")}</button></div>`;
+  const visibleTask = (task) => (activity(task).state === "archived") === showArchived && isTaskVisible(task);
   const visibleProjects = () =>
-    projects().filter(
-      (project) =>
-        !project.legacy ||
-        project.hasApplications ||
-        project.tasks?.some(visibleTask) ||
-        getApplicationWorkspaces().some(
-          (root) =>
-            root &&
-            (root === project.projectDirectory ||
-              root === project.workspaceRoot ||
-              project.tasks?.some((task) => task.storageRoot === root))
-        )
-    );
+    projects()
+      .filter(
+        (project) =>
+          (showArchived
+            ? activity(project).state === "archived" || project.tasks?.some(visibleTask)
+            : activity(project).state !== "archived" || project.tasks?.some(visibleTask)) &&
+          (!project.legacy ||
+            project.hasApplications ||
+            project.tasks?.some(visibleTask) ||
+            getApplicationWorkspaces().some(
+              (root) =>
+                root &&
+                (root === project.projectDirectory ||
+                  root === project.workspaceRoot ||
+                  project.tasks?.some((task) => task.storageRoot === root))
+            ))
+      )
+      .sort(compare);
   const find = (id) => projects().find((project) => project.projectId === id);
   const projectForTask = (task) =>
     find(task?.projectId) ||
@@ -95,10 +187,18 @@ export function createProjectController({
     }
   }
   function render() {
+    if (disposed) return;
+    scheduleTitleExpiry();
     const root = $("#project-list");
     const focused = root.contains(document.activeElement) ? document.activeElement : null;
     const focusTask = focused?.dataset.task,
-      focusMenu = focused?.dataset.sessionMenu;
+      focusMenu = focused?.dataset.sessionMenu,
+      focusUndo = focused?.dataset.undoTitle;
+    const focusArchive = focused?.hasAttribute("data-toggle-archive")
+      ? "[data-toggle-archive]"
+      : focused?.hasAttribute("data-archive-sort")
+        ? "[data-archive-sort]"
+        : null;
     const focusProject = focused?.closest("[data-project]")?.dataset.project;
     const focusAction = focused?.hasAttribute("data-project-create")
       ? "[data-project-create]"
@@ -111,32 +211,48 @@ export function createProjectController({
     if (selected && !find(state.selectedProjectId)) select(selected.projectId, { automatic: true });
     const temporary = state.tasks
       .filter((task) => task.temporaryWorkspaceRoot && visibleTask(task))
-      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+      .sort(compare);
     const temporaryMarkup = temporary.length
       ? ui`<section class="temporary-conversations"><div class="editor-empty-label">临时会话</div>${temporary.map(taskRow).join("")}</section>`
       : "";
     const markup =
+      ui`<div class="project-archive-controls"><button type="button" data-toggle-archive aria-pressed="${showArchived}">${showArchived ? ui("返回会话") : ui("已归档")}</button>${showArchived ? ui`<select data-archive-sort aria-label="归档排序"><option value="archivedAt" ${archiveSort === "archivedAt" ? "selected" : ""}>按归档时间</option><option value="lastActiveAt" ${archiveSort === "lastActiveAt" ? "selected" : ""}>按最后活跃时间</option></select>` : ""}</div>` +
       temporaryMarkup +
       (visibleProjects()
         .map((project) => {
           const id = project.projectId,
             tasks = (project.tasks || []).filter(visibleTask);
-          return ui`<section class="project-group ${state.collapsedProjects.has(id) ? "collapsed" : ""} ${state.selectedProjectId === id ? "is-selected" : ""}" data-project="${esc(id)}">
-        <div class="project-heading"><button class="project-row" type="button" data-project-id="${esc(id)}" aria-expanded="${!state.collapsedProjects.has(id)}" title="${esc(project.projectDirectory || project.workspaceRoot || "")}"><span class="project-disclosure" aria-hidden="true"><span class="project-folder">${icon("folder")}</span><span class="project-chevron">${icon("chevron-down")}</span></span><span class="project-name">${esc(project.projectName)}</span></button><button class="project-settings" type="button" data-project-settings="${esc(id)}" aria-label="项目设置：${esc(project.projectName)}" title="项目设置">${icon("more")}</button><button class="project-create" type="button" data-project-create="${esc(id)}" aria-label="在 ${esc(project.projectName)} 中新建会话" title="新建会话">${icon("plus")}</button></div>
+          return ui`<section class="project-group ${activity(project).state === "faded" ? "is-faded" : ""} ${state.collapsedProjects.has(id) ? "collapsed" : ""} ${state.selectedProjectId === id ? "is-selected" : ""}" data-project="${esc(id)}">
+        <div class="project-heading"><button class="project-row" type="button" data-project-id="${esc(id)}" aria-expanded="${!state.collapsedProjects.has(id)}" title="${esc(project.projectDirectory || project.workspaceRoot || "")}"><span class="project-disclosure" aria-hidden="true"><span class="project-folder">${icon("folder")}</span><span class="project-chevron">${icon("chevron-down")}</span></span><span class="project-name">${esc(project.projectName)}</span></button><button class="project-settings" type="button" data-project-settings="${esc(id)}" aria-label="项目设置：${esc(project.projectName)}" title="项目设置">${icon("more")}</button><button class="project-create" type="button" data-project-create="${esc(id)}" aria-label="在 ${esc(project.projectName)} 中新建会话" title="新建会话" ${showArchived ? "hidden" : ""}>${icon("plus")}</button></div>
         <div class="conversation-list" aria-label="${esc(project.projectName)}中的对话">${
-          tasks
-            .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
-            .map(taskRow)
-            .join("") || ui('<div class="project-empty">还没有对话</div>')
+          tasks.sort(compare).map(taskRow).join("") || ui('<div class="project-empty">还没有对话</div>')
         }</div></section>`;
         })
         .join("") ||
-        (temporary.length ? "" : ui('<div class="sidebar-empty">拖入文件或发送消息，开始临时协作</div>')));
+        (temporary.length
+          ? ""
+          : showArchived
+            ? ui('<div class="sidebar-empty">暂无归档</div>')
+            : ui('<div class="sidebar-empty">拖入文件或发送消息，开始临时协作</div>')));
     paintContext();
-    if (root.conversationMarkup === markup) return;
+    if (root.conversationMarkup === markup) {
+      syncEstimates(root);
+      return;
+    }
     root.conversationMarkup = markup;
     root.innerHTML = markup;
+    syncEstimates(root);
     root.scrollTop = scrollTop;
+    root.querySelector("[data-toggle-archive]").addEventListener("click", () => {
+      showArchived = !showArchived;
+      render();
+      root.querySelector("[data-toggle-archive]")?.focus({ preventScroll: true });
+    });
+    root.querySelector("[data-archive-sort]")?.addEventListener("change", (event) => {
+      archiveSort = event.target.value;
+      render();
+      root.querySelector("[data-archive-sort]")?.focus({ preventScroll: true });
+    });
     root.querySelectorAll("[data-task]").forEach((node) =>
       node.addEventListener("click", () => {
         const task = state.tasks.find((entry) => entry.taskId === node.dataset.task);
@@ -145,6 +261,9 @@ export function createProjectController({
         selectConversation(node.dataset.task);
       })
     );
+    root
+      .querySelectorAll("[data-undo-title]")
+      .forEach((node) => node.addEventListener("click", () => void undoTitle(node.dataset.undoTitle)));
     root.querySelectorAll("[data-session-menu]").forEach((node) => {
       node.addEventListener("click", () => openTaskMenu(node, node.dataset.sessionMenu));
       node.addEventListener("keydown", (event) => {
@@ -165,21 +284,26 @@ export function createProjectController({
       node.addEventListener("click", () => {
         const id = node.dataset.projectId;
         select(id);
-        if (!state.selected) beginConversation(id);
+        if (!state.selected && !showArchived) beginConversation(id);
         if (state.collapsedProjects.has(id)) state.collapsedProjects.delete(id);
         else state.collapsedProjects.add(id);
         render();
       })
     );
     onRendered();
-    const focusSelector = focusMenu
-      ? `[data-session-menu="${CSS.escape(focusMenu)}"]`
-      : focusTask
-        ? `[data-task="${CSS.escape(focusTask)}"]`
-        : focusProject
-          ? `[data-project="${CSS.escape(focusProject)}"] ${focusAction}`
-          : null;
-    if (focusSelector) root.querySelector(focusSelector)?.focus({ preventScroll: true });
+    const focusSelector = focusUndo
+      ? root.querySelector(`[data-undo-title="${CSS.escape(focusUndo)}"]`)
+        ? `[data-undo-title="${CSS.escape(focusUndo)}"]`
+        : `[data-task="${CSS.escape(focusUndo)}"]`
+      : focusMenu
+        ? `[data-session-menu="${CSS.escape(focusMenu)}"]`
+        : focusTask
+          ? `[data-task="${CSS.escape(focusTask)}"]`
+          : focusProject
+            ? `[data-project="${CSS.escape(focusProject)}"] ${focusAction}`
+            : null;
+    if (focusArchive || focusSelector)
+      root.querySelector(focusArchive || focusSelector)?.focus({ preventScroll: true });
   }
   function upsert(project) {
     const previous = find(project.projectId);
@@ -282,6 +406,12 @@ export function createProjectController({
   }
   $("#new-project").addEventListener("click", () => openSettings());
   return {
+    destroy() {
+      disposed = true;
+      estimateClock.destroy();
+      clearTimeout(titleExpiryTimer);
+      titleExpiryTimer = undefined;
+    },
     paintContext,
     render,
     currentProject: current,

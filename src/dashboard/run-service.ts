@@ -1,3 +1,6 @@
+import { TaskEstimateStore } from "../runtime/task-estimate-store.js";
+import { readConstructedTaskContext } from "../runtime/task-context-construction.js";
+import { alignMainSessionSelection } from "../runtime/main-session-selection.js";
 import {
   readyMessageEditTransaction,
   finishMessageEditTransaction
@@ -182,7 +185,18 @@ export function createDashboardRunService({
     onRunStarting();
     const location = await locateTask(taskId);
     const task = location.task;
+    if (task.contextPreparation && task.contextPreparation.status !== "ready")
+      throw new Error(
+        task.contextPreparation.status === "preparing"
+          ? "任务上下文仍在准备，请稍后重试。"
+          : "任务上下文准备失败，请重新准备后再启动。"
+      );
     const taskWorkspace = location.workspaceRoot;
+    if (task.contextPreparation?.contextId) {
+      const context = await readConstructedTaskContext(join(taskWorkspace, taskId));
+      if (!context || context.contextId !== task.contextPreparation.contextId)
+        throw new Error("任务背景缺失或已变化，已保留历史，请重新准备后再启动。");
+    }
     // An answer can be queued while an edit replaces its Run. Validate again
     // inside the serialized launch so it cannot resume the replacement branch.
     if (submission?.source === "human" && task.activeRunId !== requestedRunId)
@@ -295,6 +309,9 @@ export function createDashboardRunService({
           savedVersions
         )
       : undefined;
+    const selectedSession = versions
+      ? { sessionFile: versions.sessionFile }
+      : await alignMainSessionSelection(taskWorkspace, taskId, task.projectDirectory ?? taskWorkspace);
     const inputPath = mainInputPath(taskWorkspace, taskId, runId);
     const input = continuation
       ? await readMainInput(mainInputPath(taskWorkspace, taskId, task.activeRunId!))
@@ -380,8 +397,8 @@ export function createDashboardRunService({
         "--print",
         "--mode",
         "json",
-        ...(versions?.sessionFile
-          ? ["--session", versions.sessionFile]
+        ...(selectedSession?.sessionFile
+          ? ["--session", selectedSession.sessionFile]
           : continueSession
             ? ["--continue"]
             : ["--session-id", runId]),
@@ -456,6 +473,7 @@ export function createDashboardRunService({
       spawnError = error;
     });
     child.once("close", (code, signal) => {
+      const processEndedAt = Date.now();
       const finalization = (async () => {
         await outputWrites;
         runOutput.finish();
@@ -581,6 +599,24 @@ export function createDashboardRunService({
           )
         )
         .finally(async () => {
+          try {
+            const settledTask = await location.store.readTask(taskId);
+            const outcome =
+              cancellations.has(taskId) || settledTask.status === "cancelled"
+                ? "cancelled"
+                : settledTask.activeRunId !== runId || stopping
+                  ? "interrupted"
+                  : settledTask.status === "completed"
+                    ? "completed"
+                    : settledTask.status === "failed"
+                      ? "failed"
+                      : "interrupted";
+            await new TaskEstimateStore(taskWorkspace).finishRun(taskId, runId, outcome, processEndedAt);
+          } catch (error) {
+            console.error(
+              `[cowork] run estimate finalization failed: ${error instanceof Error ? error.message : String(error)}`
+            );
+          }
           await userMemory?.taskForegroundIdle(taskId, memoryActivityId).catch(() => {});
           // Keep the request active until its durable completion state is saved.
           finalizations.delete(finalization);
@@ -997,6 +1033,15 @@ export function createDashboardRunService({
             if (rejected?.status === "rejected") throw rejected.reason;
           }
         });
+        if (location.task.activeRunId)
+          await attempt(() =>
+            new TaskEstimateStore(location.workspaceRoot).finishRun(
+              taskId,
+              location.task.activeRunId!,
+              "cancelled",
+              Date.now()
+            )
+          );
         await attempt(() => processes.stopKey(taskId));
         await attempt(async () => taskFinalizations.get(taskId));
         if (failed) throw failure;

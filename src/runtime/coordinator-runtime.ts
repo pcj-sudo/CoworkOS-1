@@ -7,7 +7,6 @@ import { JsonlEventStore } from "../storage/event-store.js";
 import { TraceRecorder } from "../storage/trace-recorder.js";
 import { PiSession, type PiSessionOptions, type PiSessionResult } from "./pi-session.js";
 import { createBuiltinTools } from "../tools/builtin.js";
-import { projectWritesEnabled } from "../tools/protected-paths.js";
 import { resolveCapabilities } from "./task-capabilities.js";
 import { CheckpointStore, DurableScheduler, InboxStore } from "./scheduler.js";
 import { LocalWorkspaceStore, type Artifact } from "../workspace/workspace-store.js";
@@ -889,8 +888,7 @@ export class CoordinatorRuntime {
           ],
           { applications: [...(input.skillApplications ?? []), ...(provided?.skillApplications ?? [])] }
         );
-        // Capabilities are granted on the Task, so a Subagent inherits exactly
-        // what this Task was granted rather than whatever the process was told.
+        // Job availability and retry settings follow the current Task.
         const capabilities = resolveCapabilities(
           (await workspace.readTask(input.taskId).catch(() => undefined))?.capabilities
         );
@@ -939,7 +937,6 @@ export class CoordinatorRuntime {
         // delegated capabilities and runtime-added peer/question tools. Persisted
         // disableTools also keeps recovered async analyses restricted.
         if (input.disableTools) tools.clear();
-        const projectWrites = input.projectDirectory !== undefined && capabilities.projectWrite;
         session = new PiSession({
           baseUrl: input.baseUrl!,
           apiKey: input.apiKey!,
@@ -955,15 +952,11 @@ export class CoordinatorRuntime {
             [
               atriaRoleIdentity("Subagent"),
               `Your team name is ${agentDisplayName(input.agentId)}. Main and the UI use this stable name to identify your work.`,
-              `Your working directory (read_file/write_file/run_command): ${workingDirectory}. Drafts and scripts: ${join(workingDirectory, "work")}. Candidate outputs: ${join(workingDirectory, "deliverables")}.`,
-              `Shared Task workspace (browse_workspace paths start here): ${join(input.workspaceRoot, input.taskId)}.${input.projectDirectory ? ` The user's project directory is ${input.projectDirectory}.` : ""}`,
-              projectWrites
-                ? `You may edit the user's project directly: relative paths resolve there as well as in your own directory, and run_command runs in the project through a shell, supporting pipes and redirection. Foreground command completion also stops ordinary descendants on Unix; use start_job for persistent background work. Some paths are read-only and a write to one fails with the pattern that protects it — evaluation code, test fixtures, this harness and .git are kept outside the loop so results stay trustworthy. Never work around that by writing those paths from a spawned process; if a task seems to require it, say so instead and explain why.`
-                : "Execute only the task assigned by Main. Your own working directory is the only place where you may modify files; use browse_workspace (read-only) to inspect shared Task state, prior Agent progress and published artifacts before starting when the task depends on them.",
-              ...(projectWrites
-                ? [
-                    "Start long jobs such as training with start_job, then poll their log and state with check_job — a foreground command holds this Agent open for its whole duration."
-                  ]
+              `Your default file and command directory is ${input.projectDirectory ?? workingDirectory}. Absolute paths are accepted. Relative work/, deliverables/ and logs/ paths use your private directory ${workingDirectory}.`,
+              `Shared Task workspace (browse_workspace paths start here): ${join(input.workspaceRoot, input.taskId)}.`,
+              "Execute only the task assigned by Main. Local file and command tools use the host user's permissions, including project, test and runtime files; no project-write grant is needed. Work directly in the selected repository, not a source-only copy without Git metadata. Use a real Git worktree when isolation is required. Complete command strings run through a shell; non-empty args are passed literally to the executable without shell interpretation. Foreground completion stops ordinary descendants on Unix. Use start_job for persistent background work when job tools are available.",
+              ...(capabilities.longRunning
+                ? ["Start long jobs with start_job and inspect their log and state with check_job."]
                 : []),
               canAskMain
                 ? "You can reach Main with ask_main when an ambiguity would change your approach and you cannot settle it from the workspace or the project — which evaluation script is authoritative, which of two incompatible readings of the task is meant, a constraint that turns out to be wrong. It blocks until Main answers or the wait runs out, so ask only when the answer changes what you do, not whenever you are unsure; investigate first, and never ask for something a file or command would tell you. State the assumption you will follow if nobody answers, because an unanswered question continues under it rather than failing. Ask on its own turn, not alongside other tool calls, and put one decision in one question."

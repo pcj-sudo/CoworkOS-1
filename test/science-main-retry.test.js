@@ -10,6 +10,7 @@ import { MainRequestStore, mainRequestPath } from "../dist/src/storage/main-requ
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { readFixtureRequestBody } from "./http-request-body-fixture.mjs";
 import { protocolStream } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 const pilotVersion = "sciagentgym-e9dbbea-pilot-v1";
 const analysisVersion = "sciagentgym-e9dbbea-analysis-v2";
@@ -55,6 +56,12 @@ async function fixture(t, api, handle, science) {
       const raw = await readFixtureRequestBody(request);
       const body = JSON.parse(raw);
       assert.equal(request.url, api === "openai-responses" ? "/v1/responses" : "/v1/chat/completions");
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.end(protocolStream(api, auxiliary));
+        return;
+      }
       const snapshot = await new MainRequestStore(
         mainRequestPath(dashboard.workspaceRoot, "science-retry-task"),
         "science-retry-task"

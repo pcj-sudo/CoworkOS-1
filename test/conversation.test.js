@@ -21,6 +21,76 @@ import {
 import { SUPERVISOR_WAKE_TURN as RUNTIME_WAKE_TURN } from "../dist/src/runtime/main-supervisor.js";
 import { buildLiveActivity } from "../web/assets/activity.js";
 
+test("imported checkpoint queries with duplicate timestamps retain unique append-stable reconciliation keys", () => {
+  const messages = [
+    { role: "assistant", content: "Context", historical: { kind: "context" }, timestamp: 0 },
+    { role: "user", content: "First query", timestamp: 0 },
+    { role: "assistant", content: "Answer", timestamp: 0 },
+    { role: "user", content: "Second query", timestamp: 0 }
+  ];
+  const before = buildConversationExchanges(messages, []);
+  assert.equal(before.length, 3);
+  assert.equal(new Set(before.map((exchange) => exchange.key)).size, 3);
+  const after = buildConversationExchanges(
+    [...messages, { role: "user", content: "Third query", timestamp: 0 }],
+    []
+  );
+  assert.deepEqual(
+    after.slice(0, 3).map((exchange) => exchange.key),
+    before.map((exchange) => exchange.key)
+  );
+  assert.equal(new Set(after.map((exchange) => exchange.key)).size, 4);
+});
+
+test("imported records stay ordered within exchanges without becoming queries or final answers", () => {
+  const record = (kind, content, role = "assistant") => ({
+    role,
+    content,
+    historical: { kind, label: kind, transportRole: "user" }
+  });
+  const context = record("context", "完整环境", "user");
+  const query = { role: "user", content: '{"format":"codex-historical-record-v1","source_role":"user"}' };
+  const answer = { role: "assistant", content: "正常回答" };
+  const artifacts = [
+    record("tool-call", "call"),
+    record("tool-result", "result", "user"),
+    record("reasoning", "reasoning"),
+    record("notice", "missing result", "user")
+  ];
+  const messages = [context, query, answer, ...artifacts];
+  const exchanges = buildConversationExchanges(messages, []);
+  assert.equal(exchanges.filter((exchange) => exchange.user).length, 1);
+  assert.equal(exchanges[0].user, null);
+  assert.deepEqual(
+    exchanges.flatMap((exchange) => exchange.messages),
+    messages
+  );
+  assert.equal(exchanges[1].user, query);
+  assert.equal(finalAnswerIndex(exchanges[1].messages, { task: { status: "completed" } }), 1);
+  assert.deepEqual(
+    exchanges[1].events.filter((event) => event.type === "message_end").map((event) => event.message),
+    [answer]
+  );
+  assert.equal(exchanges[0].events.length, 0);
+  assert.equal(finalAnswerIndex([context, ...artifacts], { task: { status: "completed" } }), -1);
+  assert.deepEqual(messages, [context, query, answer, ...artifacts]);
+});
+
+test("ordinary legacy JSON text and mixed native events are not classified as imported records", () => {
+  const query = { role: "user", content: '{"format":"codex-missing-result-v1"}' };
+  const answer = { role: "assistant", content: "legacy plain answer" };
+  const historical = { role: "user", content: "historical", historical: { kind: "notice" } };
+  const native = { type: "message_end", message: answer };
+  const exchanges = buildConversationExchanges(
+    [query, historical, answer],
+    [{ type: "message_start", message: query }, { type: "message_start", message: historical }, native]
+  );
+  assert.equal(exchanges.length, 1);
+  assert.equal(exchanges[0].user, query);
+  assert.deepEqual(exchanges[0].events, [{ type: "message_start", message: query }, native]);
+  assert.equal(exchanges[0].messages[2].content, "legacy plain answer");
+});
+
 test("a supervisor wake-up never appears as something the person said", () => {
   // The bug this pins, seen in a real transcript: after answering a question,
   // "Resume this task from its durable state: consume the pending Inbox

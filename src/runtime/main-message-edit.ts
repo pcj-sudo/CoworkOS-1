@@ -1,10 +1,15 @@
 import {
+  alignMainSessionSelection,
+  readMainSessionSelection,
+  selectMainSession
+} from "./main-session-selection.js";
+import {
   beginMessageEditTransaction,
   recordMessageEditBranch,
   rollbackMessageEditTransaction
 } from "./main-message-edit-transaction.js";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, stat, writeFile, realpath } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { join, dirname, resolve, basename } from "node:path";
 import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { conversationMessages, type ConversationMessage } from "./conversation-view.js";
@@ -146,22 +151,9 @@ export async function alignMessageVersionSession(
   projectDirectory: string,
   versions: Versions
 ): Promise<Versions> {
-  const target = await realpath(resolve(projectDirectory));
-  const directory = join(root, taskId, "sessions/main/pi");
-  const session = SessionManager.open(versions.sessionFile, directory);
-  if (resolve(session.getCwd()) === target) return versions;
-  const fork = SessionManager.forkFrom(versions.sessionFile, target, directory);
-  const sessionFile = fork.getSessionFile()!;
-  // The SDK defers an empty branch until an assistant response; flush before spawn.
-  const temporary = `${sessionFile}.${randomUUID()}.tmp`;
-  await writeFile(
-    temporary,
-    [fork.getHeader(), ...fork.getEntries()].map((entry) => JSON.stringify(entry)).join("\n") + "\n",
-    { mode: 0o600 }
-  );
-  await rename(temporary, sessionFile);
-  const next = { ...versions, sessionFile };
-  await atomicJson(versionsPath(root, taskId), next);
+  const selected = await alignMainSessionSelection(root, taskId, projectDirectory, versions.sessionFile);
+  const next = { ...versions, sessionFile: selected!.sessionFile };
+  if (next.sessionFile !== versions.sessionFile) await atomicJson(versionsPath(root, taskId), next);
   return next;
 }
 export function messageVersionSummaries(versions?: Versions) {
@@ -238,13 +230,15 @@ function userText(entry: SessionEntry): string | undefined {
 }
 async function currentSession(root: string, taskId: string) {
   const versions = await readMessageVersions(root, taskId);
+  const selected = await readMainSessionSelection(root, taskId);
   const directory = join(root, taskId, "sessions", "main", "pi");
-  const files = versions
-    ? []
-    : await readdir(directory, { withFileTypes: true }).catch((error) => {
-        if (error.code === "ENOENT") return [];
-        throw error;
-      });
+  const files =
+    selected || versions
+      ? []
+      : await readdir(directory, { withFileTypes: true }).catch((error) => {
+          if (error.code === "ENOENT") return [];
+          throw error;
+        });
   const recent = await Promise.all(
     files
       .filter((file) => file.isFile() && file.name.endsWith(".jsonl"))
@@ -253,15 +247,21 @@ async function currentSession(root: string, taskId: string) {
         modified: (await stat(join(directory, file.name))).mtimeMs
       }))
   );
-  const file = versions?.sessionFile ?? recent.sort((a, b) => b.modified - a.modified)[0]?.path;
+  const file =
+    selected?.sessionFile ?? versions?.sessionFile ?? recent.sort((a, b) => b.modified - a.modified)[0]?.path;
   return { versions, session: file ? SessionManager.open(file, directory) : undefined };
 }
 /** Editable identities are accepted composer inputs or persisted Inbox submissions, never arbitrary Pi user messages. */
-export async function latestEditableMessage(root: string, taskId: string, runId?: string) {
+export async function latestEditableMessage(
+  root: string,
+  taskId: string,
+  runId?: string,
+  historyEvents?: Record<string, unknown>[]
+) {
   if (!runId) return;
   const { versions, session } = await currentSession(root, taskId);
   if (!session) return;
-  const allEvents = await readTaskRuntimeEvents(root, taskId);
+  const allEvents = historyEvents ?? (await readTaskRuntimeEvents(root, taskId));
   const events = versionRuntimeEvents(allEvents, versions);
   const runIds = [...new Set(events.map((event) => String(event.runId)))];
   if (!runIds.includes(runId)) runIds.push(runId);
@@ -547,6 +547,7 @@ export async function prepareMessageEdit(
     const temporary = `${path}.${randomUUID()}.tmp`;
     await writeFile(temporary, JSON.stringify(next), { mode: 0o600 });
     await rename(temporary, path);
+    await selectMainSession(root, taskId, sessionFile);
     const firstUser = branch.find((entry) => userText(entry) !== undefined);
     const goalForTask = firstUser ? undefined : prompt.slice(0, 4000);
     const prepared = {

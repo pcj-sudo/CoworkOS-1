@@ -30,7 +30,9 @@ COWORK_PYTHON="$PWD/.tmp/document-python/bin/python" npm run verify:full
 
 ## 使用隔离的开发工作区
 
-开发与测试不要使用真实用户任务、模型设置或应用文档。Web 可以显式指定工作区和全局索引：
+开发默认使用真实 Git 仓库或保留 `.git` 关联的 worktree，不要复制一份无 `.git` 的源码作为默认开发目录。缺少 `.git`、upstream 或当前目录不在工作树内是 Git/目录问题，不是文件权限错误。Main Pi 与内置子智能体使用可信本地用户权限，可能修改项目外文件；风险及路径规则见[运行时参考](runtime-reference.md#可信本地文件与命令)。
+
+隔离的是运行数据和测试夹具，不是用无 Git 元数据的副本替代开发仓库。开发与测试不要使用真实用户任务、模型设置或应用文档。Web 可以显式指定工作区和全局索引：
 
 ```sh
 COWORK_WORKSPACE=/tmp/atria-dev \

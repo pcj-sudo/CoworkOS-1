@@ -1,4 +1,5 @@
 import { createRevisionSchedule } from "./revision-schedule.js";
+import { runtimeCursorFor } from "./runtime-cursor.js";
 import { streamRecordKey } from "../conversation.js";
 import { createVisiblePoll } from "../ui/visible-poll.js";
 
@@ -127,7 +128,10 @@ export function createConnectionController({
     const seenKeys = (eventStreamKeys = new Set(
       state.detail?.task?.taskId === taskId ? (state.detail.runtimeEvents || []).map(streamRecordKey) : []
     ));
-    const stream = (eventStream = new EventSource(`/api/tasks/${encodeURIComponent(taskId)}/stream`));
+    const cursor = state.detail?.task?.taskId === taskId ? runtimeCursorFor(state.detail, runId) : undefined;
+    const stream = (eventStream = new EventSource(
+      `/api/tasks/${encodeURIComponent(taskId)}/stream${cursor ? `?after=${cursor.index}&afterRun=${encodeURIComponent(cursor.runId)}` : ""}`
+    ));
     stream.onopen = () => {
       if (eventStream === stream) streamOpened = true;
     };
@@ -177,7 +181,7 @@ export function createConnectionController({
         if (detailRefreshTimer) return;
         detailRefreshTimer = setTimeout(() => {
           detailRefreshTimer = undefined;
-          if (state.selected === taskId) void loadDetail(taskId);
+          if (eventStream === stream && state.selected === taskId) void loadDetail(taskId, { soft: true });
         }, 120);
       }
     };

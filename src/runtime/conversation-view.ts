@@ -1,5 +1,15 @@
 import { readQueuedUserTurn } from "./queued-user-turn.js";
+export interface HistoricalConversationMetadata {
+  kind: "context" | "tool-call" | "tool-result" | "reasoning" | "notice";
+  label: string;
+  sourceRole?: string;
+  recordId?: string;
+  toolName?: string;
+  transportRole: "user" | "assistant";
+  raw?: string;
+}
 export interface ConversationMessage {
+  historical?: HistoricalConversationMetadata;
   id?: string;
   interjected?: boolean;
   delivery?: "steer" | "followUp";
@@ -48,7 +58,25 @@ export function conversationMessages(entries: unknown): ConversationMessage[] {
         content: queued?.text ?? message.content,
         timestamp: message.timestamp,
         stopReason: message.stopReason,
-        errorMessage: message.errorMessage
+        errorMessage: message.errorMessage,
+        ...(message.role === "assistant" &&
+        message.historical &&
+        ["context", "tool-call", "tool-result", "reasoning", "notice"].includes(message.historical.kind) &&
+        typeof message.historical.label === "string" &&
+        ["user", "assistant"].includes(message.historical.transportRole)
+          ? {
+              historical: {
+                kind: message.historical.kind,
+                label: message.historical.label,
+                transportRole: message.historical.transportRole,
+                ...Object.fromEntries(
+                  ["sourceRole", "recordId", "toolName", "raw"]
+                    .filter((key) => typeof message.historical[key] === "string")
+                    .map((key) => [key, message.historical[key]])
+                )
+              }
+            }
+          : {})
       }
     ];
   });

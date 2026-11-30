@@ -43,6 +43,7 @@ const { createComputerPolicyStore, createComputerPolicyController } = require(".
 const { createComposerDraftStore } = require("./composer-drafts.cjs");
 const { installEditContextMenu } = require("./edit-context-menu.cjs");
 const { connectRenderer } = require("./renderer-connection.cjs");
+const { createRendererRecovery } = require("./renderer-recovery.cjs");
 const { startBackend } = require("./backend.cjs");
 const { startManagedHermes } = require("./hermes-runtime.cjs");
 const { desktopProfile } = require("./profile.cjs");
@@ -80,6 +81,19 @@ let backend,
   harnessTiling,
   cadViewer,
   officeHarness;
+const rendererRecovery = createRendererRecovery({
+  isClosing: () => closing || quitting || restarting,
+  getWindow: () => mainWindow,
+  recreateWindow: async (crashedWindow) => {
+    if (mainWindow !== crashedWindow || !backend) return;
+    mainWindow = undefined;
+    if (!crashedWindow.isDestroyed()) crashedWindow.destroy();
+    if (closing || quitting || restarting || backend.child.exitCode !== null) return;
+    createWindow();
+    await connectRenderer(backend, session.defaultSession.cookies, () => mainWindow);
+  },
+  onFailure: (error) => dialog.showErrorBox("CoworkOS 界面恢复失败", error.message)
+});
 const computerControl = createComputerPolicyController({
   store: { snapshot: () => computerPolicy.snapshot(), save: (value) => computerPolicy.save(value) },
   getBackend: () => backend,
@@ -182,7 +196,10 @@ function createWindow() {
   mainWindow.on("enter-full-screen", publishWindowState);
   mainWindow.on("leave-full-screen", publishWindowState);
   mainWindow.on("focus", refreshApplicationIcon);
-  mainWindow.webContents.on("did-finish-load", publishWindowState);
+  mainWindow.webContents.on("did-finish-load", () => {
+    rendererRecovery.markHealthy();
+    publishWindowState();
+  });
   followNativeTheme(mainWindow, nativeTheme);
   mainWindow.webContents.on("will-navigate", (event, url) => {
     if (!isDashboardUrl(url, backend?.url)) {
@@ -198,7 +215,10 @@ function createWindow() {
     if (event.isMainFrame && !event.isSameDocument && mainWindow.webContents.getURL())
       releaseComputerSessions();
   });
-  mainWindow.webContents.on("render-process-gone", releaseComputerSessions);
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    releaseComputerSessions();
+    rendererRecovery.handle(mainWindow, details);
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Raw artifacts open inside a separate, unprivileged browser; remote URLs never inherit native IPC.
     if (isDashboardUrl(url, backend?.url)) {

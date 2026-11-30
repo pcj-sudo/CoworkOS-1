@@ -5,6 +5,7 @@
 - [Mac App](getting-started.md)
 - [CLI](cli-quickstart.md)
 - [模型设置](configuration.md)
+- [任务分化、估时与任务脉络](task-insights.md)
 
 ## 开发
 

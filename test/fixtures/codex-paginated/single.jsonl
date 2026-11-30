@@ -1,0 +1,5 @@
+{"type":"session_meta","payload":{"id":"single-uuid","session_id":"single-uuid","history_mode":"paginated","history_base":null}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"single-user"}]}}
+{"type":"response_item","payload":{"type":"function_call","name":"lookup","call_id":"call-1","arguments":"{\"query\":\"alpha\"}"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"call-1","output":"result-alpha"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"single-answer"}]}}

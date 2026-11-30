@@ -9,6 +9,7 @@ import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 import { DurableScheduler } from "../dist/src/runtime/scheduler.js";
 import { scienceSkillRoots } from "../dist/src/runtime/science-guidance.js";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 const chemistryPython = process.env.COWORK_SCIENCE_CHEMISTRY_TEST_PYTHON;
 const generalPython = process.env.COWORK_SCIENCE_TEST_PYTHON;
@@ -161,6 +162,8 @@ for (const {
         const result = (body) =>
           JSON.parse(body.messages.findLast((message) => message.role === "tool").content);
         const provider = await modelProtocolFixture(api, (rawBody) => {
+          const auxiliary = auxiliaryRequestReply(rawBody);
+          if (auxiliary) return auxiliary;
           const body = normalizedRequest(api, rawBody);
           const names = body.tools.map((tool) => tool.function.name);
           const main = names.includes("call_subagent");

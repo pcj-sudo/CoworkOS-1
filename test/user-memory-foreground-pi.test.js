@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { MAIN_CONTINUATION_COMMAND } from "../dist/src/runtime/main-continuation.js";
 import { UserMemoryStore } from "../dist/src/runtime/user-memory-store.js";
 import { protocolStream } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 test(
   "real Pi internal continuation cancels idle learning without a before_agent_start hook",
@@ -52,6 +53,11 @@ test(
       assert.equal(request.url, "/v1/chat/completions");
       assert.equal(body.stream, true);
       response.writeHead(200, { "content-type": "text/event-stream" });
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) {
+        response.end(protocolStream("openai-completions", auxiliary));
+        return;
+      }
       if (JSON.stringify(body.messages).includes("Extract durable USER memory")) {
         response.once("close", () => {
           if (!response.writableEnded) extractionCancelled = true;

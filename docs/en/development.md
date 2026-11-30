@@ -30,7 +30,9 @@ COWORK_PYTHON="$PWD/.tmp/document-python/bin/python" npm run verify:full
 
 ## Isolated development data
 
-Do not use real user tasks, model settings or documents for tests. Web can use explicit directories:
+Develop in the real Git repository or a worktree with its `.git` association intact, not a source copy without `.git`. Missing Git metadata or upstream configuration, or running outside the worktree, is a Git/directory issue rather than a file-permission failure. Main Pi and built-in subagents use trusted local user permissions and can modify files outside the project; see [runtime access rules](runtime-reference.md#trusted-local-files-and-commands).
+
+Isolate runtime data and test fixtures rather than replacing the development checkout with a copy lacking Git metadata. Do not use real user tasks, model settings or documents for tests. Web can use explicit directories:
 
 ```sh
 COWORK_WORKSPACE=/tmp/atria-dev \

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { protocolStream } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { MainRequestStore, mainRequestPath } from "../dist/src/storage/main-request-store.js";
 
 async function fixture(t, api, handle) {
@@ -19,7 +20,13 @@ async function fixture(t, api, handle) {
     }
     let raw = "";
     for await (const chunk of request) raw += chunk;
-    requests.push({ path: request.url, raw, body: JSON.parse(raw) });
+    const body = JSON.parse(raw);
+    const auxiliary = auxiliaryRequestReply(body);
+    if (auxiliary) {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      return response.end(protocolStream(api, auxiliary));
+    }
+    requests.push({ path: request.url, raw, body });
     const reply = await handle(requests);
     if (reply.reject) {
       response.writeHead(400, { "content-type": "application/json" });

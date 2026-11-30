@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { InboxStore } from "../dist/src/runtime/scheduler.js";
 import { JsonlEventStore } from "../dist/src/storage/event-store.js";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
 
 const messageText = (message) =>
@@ -94,6 +95,8 @@ CoordinatorRuntime.prototype.waitForSubagents = async function(input) {
       const observe =
         "const fs=require('node:fs'),path=require('node:path');const root=process.argv[1];console.log(JSON.stringify({entries:fs.readdirSync(root).sort(),files:Object.fromEntries(['README.md','data/sales.csv'].map(p=>[p,fs.readFileSync(path.join(root,p),'utf8')]))}));";
       const provider = await modelProtocolFixture("openai-completions", async (body) => {
+        const auxiliary = auxiliaryRequestReply(body);
+        if (auxiliary) return auxiliary;
         try {
           const system = body.messages
             .filter((message) => ["system", "developer"].includes(message.role))

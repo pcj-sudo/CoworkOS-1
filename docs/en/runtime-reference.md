@@ -12,6 +12,12 @@ App/Web persist text, attachments and edit drafts separately by project or conve
 
 Editing the latest accepted message runs again from the preceding conversation history with the new input. It does not undo earlier file changes or external actions. See [request retry and context recovery](#request-retry-and-context-recovery) for exact replay of failed requests.
 
+## Task preparation and conversation insights
+
+Advanced project-task options can copy the current workspace, construct context from selected same-project conversations, or combine both. `executionWorkspaceRoot` overrides the tool CWD without changing project affiliation; the copy is neither a filesystem sandbox nor an atomic snapshot. A separate tool-free model call prepares context. Failure retains the Task/copy and does not send Main; retry the original creation identity. Successful documents persist as custom context and remain available after compaction.
+
+Whole-run ETA and title judgment run in parallel, adding model calls. Positive numeric seconds are geometrically calibrated using successful history from the same Task/model route; failed, cancelled, interrupted and superseded observations do not calibrate. Cache hits and completion times are not guaranteed. Full title-branch history is separate from existing two-minute undo. Sidebar fading after 3 days and archival after 7 days are read-only projections, not deletion or execution cancellation. See [task insights](task-insights.md) for use, limits and verification scope, [Product API](../product-api.md) for fields and [data layout](../task-workspace-layout.md) for persistence.
+
 ## Input formats
 
 ### Mathematical formulas
@@ -32,7 +38,15 @@ Browser/CUA objects belong to the current Pi session and are cleared on exit or 
 
 Cancellation, timeout or excess output ends a managed foreground command's process group. Completion also cleans up unregistered descendants. Descendants that create their own session or process group are outside this scope; Windows manages only the direct command process. Use `start_job` and `check_job` for work that spans tool calls. Stopping Main's turn does not automatically cancel delegated subagents; use `cancel_subagent` explicitly.
 
-`run_command` / `run_tests` report nonzero exit, startup failure and timeout as tool errors. `cwd` is relative to the current agent's working directory; the project becomes the default only with project-write access. Main and subagents may have different private working directories.
+### Trusted local files and commands
+
+Main Pi and built-in Pi subagents run as trusted local users: files and commands use the operating-system permissions of the launching process, not a filesystem sandbox. They can access absolute paths outside the project and modify repository, test, evaluation and installation files. Use only trusted tasks and back up important data. Legacy Task `projectWrite`, `shell` and `evalPaths` no longer restrict built-in file access or foreground shell execution; no capability request is needed for project access. Existing user data is not migrated.
+
+Built-in file tools accept absolute paths without remapping. Ordinary relative paths resolve from `projectDirectory`, falling back to the current agent's `rootDirectory`. Explicit `work/`, `deliverables/` and `logs/` still map to that agent's `rootDirectory`, not the Task root; `scratch/` has no special mapping. Main's `artifacts/` output mapping is unchanged. Main's native Pi file tools use the session working directory without adding subagent alias rules. Built-in file tools still prevent overwriting their own `context/messages.json` and `context/state.json` bookkeeping files; this is not filesystem isolation.
+
+`run_command` / `run_tests` report nonzero exit, startup failure and timeout as tool errors. With omitted or empty `args`, the complete `command` runs through a shell and supports pipes, redirection and other shell syntax. Nonempty `args` instead launch the executable directly with argv, without shell reinterpretation, preserving argument boundaries for calls such as `node -e`. This is invocation semantics, not a permission restriction. Commands default to `projectDirectory`, falling back to the current agent's `rootDirectory`. Explicit absolute `cwd` is accepted; relative `cwd` follows the file-path resolution and explicit directory mappings above. Main and subagents may have different private working directories. Missing `.git` metadata or running outside a Git worktree is a repository/directory issue, not a permission failure; do not request capabilities or copy source without `.git` as a workaround.
+
+`longRunning` still controls jobs, and Computer Use still requires its independent authorization. External agent backends, MCP services and the operating system can enforce separate permissions or sandboxes; local mode does not expand their grants.
 
 Builtin `run_command` / `run_tests` write raw stdout and stderr bytes separately under the current agent's `logs/commands/<id>/`, with a default hard limit of 64 MiB per stream. Exceeding that limit stops the command and reports an error. Returned `stdout` / `stderr` retain head/tail previews of at most 8,000 bytes each by default, including omission notices. Preview truncation alone does not stop execution. Cancellation, timeout and log-write errors preserve captured output and available logs. A log-write failure reports a tool error while retaining the command's observed exit code, including `0`.
 
@@ -57,7 +71,7 @@ call_subagent({
 
 Candidate edits return `saved:false` and `candidatePath`, accumulating consecutive operations in one copy. Main checks the candidate and evidence before calling `accept_resource_candidate({candidatePath})`. Acceptance checks durable grants and the base revision, then commits the complete operation sequence as one atomic revision. `revision_conflict` preserves both sides; reread and redelegate rather than changing the base revision to force an overwrite.
 
-Recovered queues retain their original grants independently of Main's current binding. Resource grants do not expand Task file or command permissions. Missing capability providers fail explicitly. A successful subagent or its summary does not replace candidate acceptance.
+Recovered queues retain their original grants independently of Main's current binding. Resource grants are independent of trusted local file and command access. Missing capability providers fail explicitly. A successful subagent or its summary does not replace candidate acceptance.
 
 ### One-way Subagent peer messages
 
@@ -87,6 +101,8 @@ Synchronous delegations return the result directly; asynchronous delegations use
 ## Request retry and context recovery
 
 Main and subagents default to at most five automatic retries after the first request. Main normally backs off for 2, 4, 8, 16 and 32 seconds while retaining explicit Pi settings. Subagents can override `maxErrorRetries`. Explicit missing-model, authentication, permission and exhausted-quota errors do not retry automatically. Connection tests request once. `COWORK_MAX_ATTEMPTS` is a separate delegation budget.
+
+Duration estimates and titles use separate auxiliary requests aligned with DSH task-insights: at most two immediate retries (three attempts total), a fresh 60-second deadline per attempt and a separate 180-second operation limit. Request errors, SDK error events, blank/incomplete output and validation failures participate in this bounded policy; nested SDK retries are disabled. `NA` or an identical title is successful unchanged output, not a retry condition. Attempts reuse the same complete Main context snapshot without replaying Main or tools. Cancellation, newer user input and closure abort the old operation. Final failure retains the title or marks the estimate unavailable without failing Main. Safe outcomes persist to `sessions/main/<runId>-auxiliary-outcomes.jsonl`: purpose, status, attempt count, elapsed time and error category only, never model text, credentials or raw service errors. `suggested` means a model suggestion passed validation; the eventual title write remains subject to Task/Run/request identity checks.
 
 App/Web Retry resends the failed request's saved serialized body, including system messages, model, tool definitions, attachments and generation parameters, without adding a recovery instruction. Completed tool results are retained. New callbacks queue during replay and enter afterward; inputs and document changes absent from that body are not treated as already read.
 

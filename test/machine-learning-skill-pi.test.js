@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 // Exercise the actual Pi launch/catalog/read seam against a local provider.
 // The provider scripts the read: this verifies integration, not LLM routing
@@ -37,13 +38,20 @@ test(
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const request = JSON.parse(raw);
-      const step = ++requests;
+      const auxiliary = auxiliaryRequestReply(request);
+      const step = auxiliary ? requests : ++requests;
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (delta, finish_reason = null) =>
         res.write(
           `data: ${JSON.stringify({ id: "ml-skill", object: "chat.completion.chunk", created: 1, model: "ml-skill-fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`
         );
       send({ role: "assistant" });
+      if (auxiliary) {
+        send({ content: auxiliary.text });
+        send({}, "stop");
+        res.end("data: [DONE]\n\n");
+        return;
+      }
       try {
         const context = JSON.stringify(request.messages);
         const names = request.tools.map((tool) => tool.function.name);
@@ -73,8 +81,7 @@ test(
             ]
           });
           send({}, "tool_calls");
-        } else {
-          assert.equal(step, 2);
+        } else if (step === 2) {
           const result = request.messages.findLast((message) => message.role === "tool");
           assert.ok(result, "the real read tool supplied a result");
           const body = JSON.stringify(result.content);
@@ -82,6 +89,31 @@ test(
           assert.ok(body.includes("start_job"));
           assert.ok(body.includes("narrow bug fixes"));
           assert.ok(body.includes("CAD and Blender modeling"));
+          assert.ok(body.includes("deliverables/metrics.json"));
+          assert.ok(body.includes("private alias"));
+          assert.ok(body.includes("Do not write shared project"));
+          send({
+            tool_calls: [
+              {
+                index: 0,
+                id: "read-optimization-skill",
+                type: "function",
+                function: {
+                  name: "read",
+                  arguments: JSON.stringify({ path: resolve(".pi/skills/iterative-optimization/SKILL.md") })
+                }
+              }
+            ]
+          });
+          send({}, "tool_calls");
+        } else {
+          assert.equal(step, 3);
+          const result = request.messages.findLast((message) => message.role === "tool");
+          const body = JSON.stringify(result?.content);
+          assert.ok(body.includes("deliverables/metrics.json"));
+          assert.ok(body.includes("private alias"));
+          assert.ok(body.includes("Never write shared project"));
+          assert.ok(body.includes("Main's native tools do not resolve that alias"));
           send({ content: "已读取机器学习搜索流程。" });
           send({}, "stop");
         }
@@ -151,6 +183,6 @@ test(
     const [code] = await once(child, "exit");
     assert.equal(code, 0, output);
     assert.deepEqual(failures, [], output);
-    assert.equal(requests, 2);
+    assert.equal(requests, 3);
   }
 );

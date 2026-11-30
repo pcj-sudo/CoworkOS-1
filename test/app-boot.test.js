@@ -1097,7 +1097,7 @@ test("every way of entering a conversation gets past an open editor", async (t) 
   const page = await boot({
     tabs: [],
     tasks: [
-      { taskId: "task-1", status: "created", goal: "写一份产品方案", updatedAt: "2026-01-01T00:00:00.000Z" }
+      { taskId: "task-1", status: "created", goal: "写一份产品方案", updatedAt: new Date().toISOString() }
     ],
     applications: [
       {

@@ -64,16 +64,14 @@ test("TUI header uses CoworkOS and keeps diagnostics explicit while headless cli
     mainRunId: "run-fixture",
     modelId: "fixture",
     supervisor: "external",
-    tools: ["read", "call_subagent"],
-    guessedProtection: true,
-    protectedPaths: ["eval/**"]
+    tools: ["read", "call_subagent"]
   };
   assert.equal(presentation.startup(ctx, diagnostics), true);
   assert.deepEqual(notifications, []);
   await commands.get("atria-debug").handler("on", ctx);
   assert.match(notifications[0], /workspace=.*private-workspace/);
   assert.match(notifications[0], /active tools: read, call_subagent/);
-  assert.match(notifications[0], /COWORK_EVAL_PATHS/);
+  assert.doesNotMatch(notifications[0], /COWORK_EVAL_PATHS|Evaluation paths|protected/);
   assert.equal(presentation.debug(), true);
   await commands.get("atria-debug").handler("off", ctx);
   assert.equal(presentation.debug(), false);

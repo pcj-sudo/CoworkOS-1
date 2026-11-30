@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { HumanRequestStore } from "../dist/src/runtime/human.js";
 import { UserMemoryStore } from "../dist/src/runtime/user-memory-store.js";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 test(
   "real Pi memory authorization excludes attachments and accepts composer, CLI and current human answers",
@@ -37,7 +38,9 @@ test(
     let humanPhase = false;
     const currentAnswer = "我希望被称呼为小张，请记住。";
     const oldAnswer = "请记住来自旧运行的偏好。";
-    provider = await modelProtocolFixture("openai-completions", () => {
+    provider = await modelProtocolFixture("openai-completions", (body) => {
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) return auxiliary;
       const index = step++;
       if (humanPhase && index === 0) {
         answerWorker = (async () => {

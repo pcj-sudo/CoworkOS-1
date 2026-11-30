@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
 
 async function searchFixture(t) {
@@ -79,6 +80,8 @@ test(
       phase = "first",
       child;
     const provider = await modelProtocolFixture("openai-completions", (body) => {
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) return auxiliary;
       const main = body.tools.some((tool) => tool.function.name === "call_subagent");
       const names = body.tools.map((tool) => tool.function.name);
       (main ? mainRequests : delegateRequests).push(body);

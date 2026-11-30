@@ -29,6 +29,12 @@ export function isMachineTurn(message) {
   return message?.role === "user" && messageText(message).trim() === SUPERVISOR_WAKE_TURN;
 }
 
+// Only explicit, server-validated display metadata identifies imported records.
+// Never infer this from a user's JSON or other message text.
+export function isHistoricalMessage(message) {
+  return ["context", "tool-call", "tool-result", "reasoning", "notice"].includes(message?.historical?.kind);
+}
+
 export function finalAnswerIndex(messages, detail, isCurrent = true) {
   const task = detail?.task || {};
   const coordination = detail?.coordination || {};
@@ -41,7 +47,9 @@ export function finalAnswerIndex(messages, detail, isCurrent = true) {
       Object.values(outstandingWork(detail)).some((count) => count > 0))
   )
     return -1;
-  const index = messages.findLastIndex((message) => message.role === "assistant");
+  const index = messages.findLastIndex(
+    (message) => message.role === "assistant" && !isHistoricalMessage(message)
+  );
   const last = messages[index];
   return last &&
     !["toolUse", "error", "aborted", "length"].includes(last.stopReason) &&
@@ -73,10 +81,13 @@ export function buildConversationExchanges(messages, events) {
   // doing so split CoworkOS's reply away from the message it was answering and
   // printed the harness's own instruction above it.
   for (const message of (messages || []).filter(
-    (entry) => !isMachineTurn(entry) && !(entry.delivery === "followUp" && entry.pending)
+    (entry) =>
+      isHistoricalMessage(entry) ||
+      (!isMachineTurn(entry) && !(entry.delivery === "followUp" && entry.pending))
   )) {
-    if (message.role === "user" || !exchanges.length)
-      exchanges.push({ user: message.role === "user" ? message : null, messages: [], events: [] });
+    const isQuery = message.role === "user" && !isHistoricalMessage(message);
+    if (isQuery || !exchanges.length)
+      exchanges.push({ user: isQuery ? message : null, messages: [], events: [] });
     exchanges.at(-1).messages.push(message);
   }
   // Preserve first-unmatched fallback semantics without scanning every exchange.
@@ -100,6 +111,7 @@ export function buildConversationExchanges(messages, events) {
       for (const message of exchange.messages)
         if (
           message.role === "assistant" &&
+          !isHistoricalMessage(message) &&
           message.timestamp !== undefined &&
           !interjectedAssistants.has(message.timestamp)
         )
@@ -112,6 +124,8 @@ export function buildConversationExchanges(messages, events) {
   for (const record of events || []) {
     const event = record?.type === "runtime_event" ? record.payload : record;
     const incoming = event?.message;
+    // Display-only records must never enter the native thinking/tool pipeline.
+    if (isHistoricalMessage(incoming)) continue;
     const userMessage =
       incoming?.role === "custom" && incoming.customType === "cowork-user-message"
         ? {
@@ -193,24 +207,36 @@ export function buildConversationExchanges(messages, events) {
   const awaitingDelivery = (exchange) =>
     Boolean(exchange?.user?.interjected) &&
     !matched.has(exchange) &&
-    !exchange.messages.some((message) => message.role === "assistant");
+    !exchange.messages.some((message) => message.role === "assistant" && !isHistoricalMessage(message));
+  // Imported checkpoints commonly give many genuine inputs timestamp 0.
+  // Reconciliation keys must still be unique or an earlier query disappears.
+  const usedKeys = new Set();
+  const exchangeKey = (exchange, index) => {
+    const base = String(
+      (exchange.user?.interjected ? exchange.user.id : undefined) ??
+        exchange.user?.timestamp ??
+        exchange.user?.id ??
+        `position:${index}`
+    );
+    let key = base,
+      occurrence = 1;
+    while (usedKeys.has(key)) key = `${base}:duplicate:${occurrence++}`;
+    usedKeys.add(key);
+    return key;
+  };
   return exchanges.map((exchange, index) => ({
     ...exchange,
+    hasRuntimeEvents: Boolean(exchange.events.length),
     awaitingDelivery: awaitingDelivery(exchange),
     continued:
       Boolean(exchanges[index + 1]?.user?.interjected) &&
       !awaitingDelivery(exchanges[index + 1]) &&
       !exchangeExecutionState(exchange.events).terminal,
-    key: String(
-      (exchange.user?.interjected ? exchange.user.id : undefined) ??
-        exchange.user?.timestamp ??
-        exchange.user?.id ??
-        `position:${index}`
-    ),
+    key: exchangeKey(exchange, index),
     events: exchange.events.length
       ? exchange.events
       : exchange.messages
-          .filter((message) => message.role === "assistant")
+          .filter((message) => message.role === "assistant" && !isHistoricalMessage(message))
           .flatMap((message) => [
             { type: "turn_start" },
             { type: "message_start", message },

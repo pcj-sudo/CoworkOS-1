@@ -1,9 +1,10 @@
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
+import { protocolStream } from "./model-protocol-fixture.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
@@ -18,10 +19,14 @@ const resultText = (result) =>
 // Real launcher, extension and Pi built-ins, with only the remote model replaced.
 // Project-relative and Task-relative paths deliberately refer to different files.
 test(
-  "Main Pi tools share project CWD, require Task paths and recover from ambiguous edits",
+  "Main Pi writes and edits inside installation fixtures, shares project CWD and recovers ambiguous edits",
   { timeout: 60_000 },
   async (t) => {
-    const root = await realpath(await mkdtemp(join(tmpdir(), "atria-main-task-paths-")));
+    // Deliberately inside the installation root: the retired Main guard refused
+    // even ordinary write/edit here. Only disposable fixtures are changed, never source.
+    const fixtures = resolve(".tmp");
+    await mkdir(fixtures, { recursive: true });
+    const root = await realpath(await mkdtemp(join(fixtures, "atria-main-task-paths-")));
     const project = join(root, "Selected Project");
     const workspace = join(root, "Task Workspace");
     const taskId = "path-task";
@@ -63,6 +68,17 @@ const footer = "draft";
       ["edit", { path: taskRelativeScript, oldText: "PROJECT_SCRIPT", newText: "PROJECT_SCRIPT_AFTER_EDIT" }],
       ["bash", { command: `${shellQuote(executable)} ${shellQuote(taskRelativeScript)}`, timeout: 10 }]
     ];
+    const jobProof = join(root, "job-cwd.json");
+    const jobCommand = `${shellQuote(process.execPath)} -e ${shellQuote(`require('node:fs').writeFileSync(${JSON.stringify(jobProof)},JSON.stringify({cwd:process.cwd()}))`)}`;
+    const awaitJobProof = `${shellQuote(process.execPath)} -e ${shellQuote(`const fs=require('node:fs');let attempts=0;const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(jobProof)})){clearInterval(timer);console.log(fs.readFileSync(${JSON.stringify(jobProof)},'utf8'))}else if(++attempts>=100){clearInterval(timer);process.exitCode=1}},25)`)}`;
+    cases.push(
+      [
+        "grant_capabilities",
+        { longRunning: true, reason: "User authorized this fixture's supervised command" }
+      ],
+      ["start_job", { command: jobCommand }],
+      ["bash", { command: awaitJobProof, timeout: 10 }]
+    );
     const recoveryStart = cases.length;
     const footerEdit = { oldText: 'const footer = "draft";', newText: 'const footer = "ready";' };
     cases.push(
@@ -100,6 +116,12 @@ const footer = "draft";
       let raw = "";
       for await (const chunk of request) raw += chunk;
       const body = JSON.parse(raw);
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.end(protocolStream("openai-completions", auxiliary));
+        return;
+      }
       requests.push(body);
       response.writeHead(200, { "content-type": "text/event-stream" });
       const send = (delta, finish_reason = null) =>
@@ -116,6 +138,13 @@ const footer = "draft";
           assert.ok(system.includes(`用户选择的项目目录：${project}`));
           assert.ok(system.includes(`本次任务工作区：${taskRoot}`));
           assert.ok(system.includes("read/edit/write/bash 的相对路径从这里开始"));
+          assert.ok(system.includes("普通 read/edit/write/bash 可直接访问项目"));
+          const grant = body.tools.find((tool) => tool.function.name === "grant_capabilities");
+          assert.ok(grant);
+          assert.deepEqual(Object.keys(grant.function.parameters.properties).sort(), [
+            "longRunning",
+            "reason"
+          ]);
           assert.ok(system.includes(scriptPath.slice(0, -scriptName.length - 1)));
           assert.equal(
             (await stat(dirname(scriptPath))).isDirectory(),
@@ -167,7 +196,7 @@ const footer = "draft";
           });
           send({}, "tool_calls");
         } else {
-          assert.equal(index, cases.length);
+          assert.ok(index <= cases.length + 1, "at most one job completion callback turn");
           send({ content: "已核对项目目录与任务目录的路径行为。" });
           send({}, "stop");
         }
@@ -215,7 +244,11 @@ const footer = "draft";
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
         env: {
-          ...process.env,
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(([name]) => !/^(?:COWORK_|PI_|ATRIA_)/.test(name))
+          ),
+          ATRIA_HOME: join(root, "home"),
+          COWORK_GLOBAL_INDEX: join(root, "global.json"),
           COWORK_CONFIG: join(root, "config.json"),
           COWORK_WORKSPACE: workspace,
           COWORK_PROJECT_DIR: project,
@@ -257,7 +290,7 @@ const footer = "draft";
     const [code] = await once(child, "exit");
     assert.equal(code, 0, output);
     assert.deepEqual(failures, [], output);
-    assert.equal(requests.length, cases.length + 1, output);
+    assert.ok(requests.length >= cases.length + 1 && requests.length <= cases.length + 2, output);
     assert.deepEqual(
       results.map((event) => event.toolName),
       cases.map(([name]) => name)
@@ -292,6 +325,16 @@ const footer = "draft";
       projectScriptSource.replace("PROJECT_SCRIPT", "PROJECT_SCRIPT_AFTER_EDIT")
     );
     assert.equal(await readFile(artifactPath, "utf8"), "TASK_ARTIFACT");
+    assert.deepEqual(JSON.parse(await readFile(jobProof, "utf8")), { cwd: project });
+    const capabilities = (await store.readTask(taskId)).capabilities;
+    assert.equal(capabilities.longRunning, true);
+    assert.equal(capabilities.maxAttempts, 1);
+    assert.notEqual(capabilities.projectWrite, true);
+    assert.notEqual(capabilities.shell, true);
+    const recordedGrant = JSON.parse(resultText(results[14].result)).capabilities;
+    assert.equal(recordedGrant.projectWrite, undefined);
+    assert.equal(recordedGrant.shell, undefined);
+    assert.equal(recordedGrant.evalPaths, undefined);
     assert.equal(results[recoveryStart + 3].isError, false);
     assert.equal(
       await readFile(recoveryPath, "utf8"),

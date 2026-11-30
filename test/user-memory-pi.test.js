@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { UserMemoryStore, userMemoryText } from "../dist/src/runtime/user-memory-store.js";
 import { HumanRequestStore } from "../dist/src/runtime/human.js";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { auxiliaryRequestReply } from "./auxiliary-request.mjs";
 
 test(
   "real Pi host exposes memory first turn, persists across Tasks, refreshes deletion and isolates projects",
@@ -42,6 +43,8 @@ test(
     let entryId;
     const requests = [];
     const provider = await modelProtocolFixture("openai-completions", (body) => {
+      const auxiliary = auxiliaryRequestReply(body);
+      if (auxiliary) return auxiliary;
       requests.push({ phase, body });
       if (phase === "human-answer") {
         const index = step++;
