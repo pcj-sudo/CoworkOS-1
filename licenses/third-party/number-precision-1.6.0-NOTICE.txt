@@ -1,0 +1,5 @@
+number-precision 1.6.0
+License declaration (exact package metadata): MIT
+Author (verbatim metadata): cam song
+No separate full upstream license file found in this package or its exact source commit. Standard terms are supplied by distributor from SPDX, not represented as an original upstream LICENSE. No copyright year or holder is invented; SPDX placeholders are not assertions.
+Exact upstream source commit: 6e721680ca116b5b2c3c03db2b36ac57358cd595

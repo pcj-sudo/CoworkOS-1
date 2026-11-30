@@ -1,0 +1,239 @@
+[
+  {
+    "packages": [
+      "@earendil-works/pi-telemetry",
+      "@earendil-works/pi-agent-core",
+      "@earendil-works/pi-ai",
+      "@earendil-works/pi-coding-agent",
+      "@earendil-works/pi-tui",
+      "@earendil-works/chord"
+    ],
+    "version": "0.87.1",
+    "file": "pi-0.87.1-LICENSE",
+    "sourceURL": "https://raw.githubusercontent.com/earendil-works/pi/v0.87.1/LICENSE",
+    "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+  },
+  {
+    "packages": ["@esbuild/darwin-arm64"],
+    "version": "0.28.2",
+    "file": "esbuild-0.28.2-LICENSE.md",
+    "sourceURL": "https://raw.githubusercontent.com/evanw/esbuild/v0.28.2/LICENSE.md",
+    "sha256": "b40ec5baec7bb34fa5b1c09521fa3cd52d5fad7adafed74932a2010d3612a681"
+  },
+  {
+    "packages": ["standardwebhooks"],
+    "version": "1.1.1",
+    "file": "standardwebhooks-1.1.1-LICENSE",
+    "sourceURL": "https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/b4d2c14fc5b4ccff3ff271e3b087dff812254c59/libraries/LICENSE",
+    "sha256": "5ec8c7b26b64d881a6706617bed25c049f97f2f35de034c756de8546fd6dbe27"
+  },
+  {
+    "packages": ["isarray"],
+    "version": "1.0.0",
+    "file": "isarray-1.0.0-LICENSE.txt",
+    "sourceURL": "https://registry.npmjs.org/isarray/-/isarray-1.0.0.tgz#README.md:L38-L60",
+    "sha256": "66aa9feab8bb39aceebd69f2a357015d57ceab486d3c7a19ff8d3d4110a6d101"
+  },
+  {
+    "packages": ["data-uri-to-buffer"],
+    "version": "4.0.1",
+    "file": "data-uri-to-buffer-4.0.1-LICENSE.txt",
+    "sourceURL": "https://registry.npmjs.org/data-uri-to-buffer/-/data-uri-to-buffer-4.0.1.tgz#README.md:L62-L86",
+    "sha256": "aa7c09d3ff3c4302fb26fb696cd1b2e24dcc71846c80406d037b021342e78e0e"
+  },
+  {
+    "packages": ["@aws-sdk/nested-clients"],
+    "version": "3.997.46",
+    "file": "aws-sdk-js-v3-repository-LICENSE",
+    "sha256": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d",
+    "sourceURL": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/main/LICENSE",
+    "sourcePackageJSONsha256": "dd334b9f6453d2e9094bf36a10e3a1a5637fa6c43fe38ca42e649e3fae4fdbd3",
+    "provenanceNote": "Repository-level Apache-2.0 text with Amazon copyright, retrieved 2026-11-30 from main and pinned by content hash; not an original per-package LICENSE or an exact package source commit.",
+    "metadataURL": "https://registry.npmjs.org/@aws-sdk/nested-clients/3.997.46"
+  },
+  {
+    "packages": ["@aws-sdk/credential-provider-http"],
+    "version": "3.972.74",
+    "file": "aws-sdk-js-v3-repository-LICENSE",
+    "sha256": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d",
+    "sourceURL": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/main/LICENSE",
+    "sourcePackageJSONsha256": "6db5ed1c0c41ca8672b0eb663e539f87ed0deb7fc96d241ef766d2b441fe59a1",
+    "provenanceNote": "Repository-level Apache-2.0 text with Amazon copyright, retrieved 2026-11-30 from main and pinned by content hash; not an original per-package LICENSE or an exact package source commit.",
+    "metadataURL": "https://registry.npmjs.org/@aws-sdk/credential-provider-http/3.972.74"
+  },
+  {
+    "packages": ["@aws-sdk/credential-provider-login"],
+    "version": "3.972.79",
+    "file": "aws-sdk-js-v3-repository-LICENSE",
+    "sha256": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d",
+    "sourceURL": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/main/LICENSE",
+    "sourcePackageJSONsha256": "5993af12213692c03386b8af68d3894c007c87fcbee64356743668aa9ea39696",
+    "provenanceNote": "Repository-level Apache-2.0 text with Amazon copyright, retrieved 2026-11-30 from main and pinned by content hash; not an original per-package LICENSE or an exact package source commit.",
+    "metadataURL": "https://registry.npmjs.org/@aws-sdk/credential-provider-login/3.972.79"
+  },
+  {
+    "packages": ["standardwebhooks"],
+    "version": "1.1.1",
+    "file": "standardwebhooks-Deno-NOTICE.txt",
+    "sha256": "96258abbfb1dc87873bedd5b28297f3fb869d365b99202b570e177170700eeb2",
+    "sourceURL": "https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/b4d2c14fc5b4ccff3ff271e3b087dff812254c59/libraries/javascript/src/timing_safe_equal.ts",
+    "sourceSHA256": "fb516d151632230603ba39d26732db8205536c7699f9687255e6fbe065dc47bb",
+    "extraction": "First two source comment lines, verbatim."
+  },
+  {
+    "packages": ["proxy-agent-negotiate"],
+    "version": "1.1.0",
+    "file": "proxy-agent-negotiate-standard-MIT-LICENSE.txt",
+    "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+    "sourceURL": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+    "sourcePackageJSONsha256": "7b7c2579ea138d20d4f7699ca78ef16c526f35168dbf694f1d47cc861b0954d4",
+    "upstreamCommit": "b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16",
+    "attestation": {
+      "sourceURL": "https://registry.npmjs.org/-/npm/v1/attestations/proxy-agent-negotiate@1.1.0",
+      "file": "proxy-agent-negotiate-1.1.0-attestations.json",
+      "sha256": "e109fa690f2e23184f9a2cb0c00b0132a6339685ac9acceb26ef0d1d353af2a3"
+    },
+    "provenanceNote": "Distributor-supplied standard MIT text, not an upstream package LICENSE. The exact package declares MIT; author attribution is retained separately. SPDX placeholders do not assert a copyright year or a copyright holder."
+  },
+  {
+    "packages": ["proxy-agent-negotiate"],
+    "version": "1.1.0",
+    "file": "proxy-agent-negotiate-NOTICE.txt",
+    "sha256": "cbb26f70c15a3610a1fb60dce7be1e59f29686988b4c66dc171295a23f703528",
+    "sourceURL": "https://registry.npmjs.org/proxy-agent-negotiate/1.1.0",
+    "sourcePackageJSONsha256": "7b7c2579ea138d20d4f7699ca78ef16c526f35168dbf694f1d47cc861b0954d4"
+  },
+  {
+    "packages": ["agent-base"],
+    "version": "6.0.2",
+    "file": "agent-base-6.0.2-LICENSE.txt",
+    "sourceURL": "https://raw.githubusercontent.com/TooTallNate/node-agent-base/c4b8ea2e1a11bae023bb09b708050a50418204e9/README.md",
+    "sha256": "dd110286775e29feab3d73fb8fe9f6653d123335205ffeef8b18f1033a65542d",
+    "extraction": "Verbatim README License section, before link reference definitions."
+  },
+  {
+    "packages": ["https-proxy-agent"],
+    "version": "5.0.1",
+    "file": "https-proxy-agent-5.0.1-LICENSE.txt",
+    "sourceURL": "https://raw.githubusercontent.com/TooTallNate/node-https-proxy-agent/d0d80cc0482f20495aa8595f802e1a9f3b1b3409/README.md",
+    "sha256": "dd110286775e29feab3d73fb8fe9f6653d123335205ffeef8b18f1033a65542d",
+    "extraction": "Verbatim README License section, before link reference definitions."
+  },
+  {
+    "packages": ["undici-types"],
+    "version": "5.26.5",
+    "file": "undici-types-5.26.5-LICENSE",
+    "sourceURL": "https://raw.githubusercontent.com/nodejs/undici/9197790ae0d015b40b75fd0c5cdb7420704b5272/LICENSE",
+    "sha256": "a6db8096b2707bc0102d256917d4d33f298ba36d8c3f25de067a2b5bb379db27"
+  },
+  {
+    "packages": ["hfmath"],
+    "version": "0.0.2",
+    "file": "hfmath-0.0.2-standard-ISC-LICENSE.txt",
+    "sourceURL": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/ISC.txt",
+    "sha256": "f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9",
+    "sourcePackageJSONsha256": "23d5403fb4c61f3d6a13f294e4c9bf4a4a404904a55ea5fb70c7193d4718ed05",
+    "upstreamCommit": "1c26158b7ed913b22366c855cfda6f2fa2a727a8",
+    "metadataURL": "https://registry.npmjs.org/hfmath/0.0.2",
+    "provenanceNote": "Distributor-supplied standard ISC text, not an original upstream license file. The exact package declares ISC; template placeholders assert no copyright holder/year. Attribution is retained in NOTICE."
+  },
+  {
+    "packages": ["hfmath"],
+    "version": "0.0.2",
+    "file": "hfmath-0.0.2-NOTICE.txt",
+    "sourceURL": "https://registry.npmjs.org/hfmath/0.0.2",
+    "sha256": "c389bbddc8e0148374a46b7ecba9814bd60b5b4a232ab016e4232251e83d0607",
+    "sourcePackageJSONsha256": "23d5403fb4c61f3d6a13f294e4c9bf4a4a404904a55ea5fb70c7193d4718ed05"
+  },
+  {
+    "packages": ["number-precision"],
+    "version": "1.6.0",
+    "file": "number-precision-1.6.0-standard-MIT-LICENSE.txt",
+    "sourceURL": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+    "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+    "sourcePackageJSONsha256": "062cfc19c924b2b904440a4bd2fc8aa80bddc12a6febbe1fda9677880d796eeb",
+    "upstreamCommit": "6e721680ca116b5b2c3c03db2b36ac57358cd595",
+    "metadataURL": "https://registry.npmjs.org/number-precision/1.6.0",
+    "provenanceNote": "Distributor-supplied standard MIT text, not an original upstream license file. The exact package declares MIT; template placeholders assert no copyright holder/year. Attribution is retained in NOTICE."
+  },
+  {
+    "packages": ["number-precision"],
+    "version": "1.6.0",
+    "file": "number-precision-1.6.0-NOTICE.txt",
+    "sourceURL": "https://registry.npmjs.org/number-precision/1.6.0",
+    "sha256": "e6806f4c946e954ab81f295e2939b42a2a8c1fa7b4a1213573ce049f4b829c8b",
+    "sourcePackageJSONsha256": "062cfc19c924b2b904440a4bd2fc8aa80bddc12a6febbe1fda9677880d796eeb"
+  },
+  {
+    "packages": ["good-listener"],
+    "version": "1.2.2",
+    "file": "good-listener-1.2.2-standard-MIT-LICENSE.txt",
+    "sourceURL": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+    "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+    "sourcePackageJSONsha256": "c459345c7ace9b6590c31d4ee8227ae0f3b9265545bd1caaf90751ccc1f0c661",
+    "upstreamCommit": "74ff6376e7f0b7c5c8d7e4b228fcbf9189f0d21d",
+    "metadataURL": "https://registry.npmjs.org/good-listener/1.2.2",
+    "provenanceNote": "Distributor-supplied standard MIT text, not an original upstream license file. The exact package declares MIT; template placeholders assert no copyright holder/year. Attribution is retained in NOTICE.",
+    "attribution": {
+      "sourceURL": "https://raw.githubusercontent.com/zenorocha/good-listener/74ff6376e7f0b7c5c8d7e4b228fcbf9189f0d21d/readme.md",
+      "isReadmeFragment": true,
+      "sha256": "b5c1314cb13edfc32da671ee9ae1ddf069d626e6b1d51f40bb7bac608626ed8f"
+    }
+  },
+  {
+    "packages": ["good-listener"],
+    "version": "1.2.2",
+    "file": "good-listener-1.2.2-NOTICE.txt",
+    "sourceURL": "https://registry.npmjs.org/good-listener/1.2.2",
+    "sha256": "d6e52007891c7f30deefa415a0599202ca8b9ed2144d687d75a51c2bf5e1d552",
+    "sourcePackageJSONsha256": "c459345c7ace9b6590c31d4ee8227ae0f3b9265545bd1caaf90751ccc1f0c661"
+  },
+  {
+    "packages": ["select"],
+    "version": "1.1.2",
+    "file": "select-1.1.2-standard-MIT-LICENSE.txt",
+    "sourceURL": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+    "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+    "sourcePackageJSONsha256": "f073b6001509e3b04c47963d2d190b1f2840cdb6ba77dbaeab68f9beed88eb48",
+    "upstreamCommit": "53e4a21d674cdfb09026e0474d95dc3779e7ff4a",
+    "metadataURL": "https://registry.npmjs.org/select/1.1.2",
+    "provenanceNote": "Distributor-supplied standard MIT text, not an original upstream license file. The exact package declares MIT; template placeholders assert no copyright holder/year. Attribution is retained in NOTICE.",
+    "attribution": {
+      "sourceURL": "https://raw.githubusercontent.com/zenorocha/select/53e4a21d674cdfb09026e0474d95dc3779e7ff4a/readme.md",
+      "isReadmeFragment": true,
+      "sha256": "b5c1314cb13edfc32da671ee9ae1ddf069d626e6b1d51f40bb7bac608626ed8f"
+    }
+  },
+  {
+    "packages": ["select"],
+    "version": "1.1.2",
+    "file": "select-1.1.2-NOTICE.txt",
+    "sourceURL": "https://registry.npmjs.org/select/1.1.2",
+    "sha256": "6667cff27f32bd5648c441514457fcae869429d4047fb1046093cfc7c31c57b6",
+    "sourcePackageJSONsha256": "f073b6001509e3b04c47963d2d190b1f2840cdb6ba77dbaeab68f9beed88eb48"
+  },
+  {
+    "packages": ["delegate"],
+    "version": "3.2.0",
+    "file": "delegate-3.2.0-standard-MIT-LICENSE.txt",
+    "sourceURL": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+    "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+    "sourcePackageJSONsha256": "59afa3b0a530a4a3694fc95159885176c90f6bb05e9c6f966448fe4c34108204",
+    "upstreamCommit": "1fe374c9693576ebf95c42edeb59ebe146aef58f",
+    "metadataURL": "https://registry.npmjs.org/delegate/3.2.0",
+    "provenanceNote": "Distributor-supplied standard MIT text, not an original upstream license file. The exact package declares MIT; template placeholders assert no copyright holder/year. Attribution is retained in NOTICE.",
+    "attribution": {
+      "sourceURL": "https://raw.githubusercontent.com/zenorocha/delegate/1fe374c9693576ebf95c42edeb59ebe146aef58f/readme.md",
+      "isReadmeFragment": true,
+      "sha256": "b5c1314cb13edfc32da671ee9ae1ddf069d626e6b1d51f40bb7bac608626ed8f"
+    }
+  },
+  {
+    "packages": ["delegate"],
+    "version": "3.2.0",
+    "file": "delegate-3.2.0-NOTICE.txt",
+    "sourceURL": "https://registry.npmjs.org/delegate/3.2.0",
+    "sha256": "abb420785a1bef4e349b6adaaf8d5299932b50543407ba95195d50ff5653048f",
+    "sourcePackageJSONsha256": "59afa3b0a530a4a3694fc95159885176c90f6bb05e9c6f966448fe4c34108204"
+  }
+]

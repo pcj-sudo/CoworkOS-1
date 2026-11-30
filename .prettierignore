@@ -18,3 +18,6 @@ vendor/pptist/
 docs/hero/react-bits/
 web/assets/pptist/generated/
 web/assets/math/generated/
+
+# Preserve the exact hash-verified upstream provenance response bytes.
+licenses/third-party/proxy-agent-negotiate-1.1.0-attestations.json

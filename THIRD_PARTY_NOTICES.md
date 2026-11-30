@@ -4,9 +4,19 @@ CoworkOS 自有代码使用 [MIT](LICENSE)。第三方代码、依赖与外部�
 
 CoworkOS's original code is licensed under [MIT](LICENSE). Third-party sources, dependencies and external runtimes retain their own licenses, copyrights and distribution terms. The root MIT license does not replace them.
 
-本文许可链接指向锁定版本的上游文件或 npm 源包（其中包含 LICENSE、NOTICE 或 README 许可章节），源码仓库不再维护根目录 `licenses/` 副本。发行包中实际保留的许可仍按最终包内容单独校验。
+本文许可链接指向上游文件或 npm 源包。补充许可正文与来源清单保存在 [licenses/third-party/manifest.json](licenses/third-party/manifest.json)，按包名、精确版本、来源 URL 和 SHA-256 校验；构建不联网获取许可。App 在签名前由 [许可收集器](scripts/package-licenses.mjs) 检查实际打包依赖与 PPTist 的生产依赖闭包，保留完整许可、NOTICE 与子许可目录，输出 `licenses/dependencies/manifest.json`，缺失正文或补件版本/hash 不符会拒绝打包。清单仅包含包内相对路径，不扫描用户数据或复制 README 全文。
 
-License links below point to versioned upstream files or npm source archives containing the LICENSE, NOTICE or README license section. This checkout no longer maintains root `licenses/` copies. License retention in distributed artifacts is checked against the actual packages separately.
+License supplements and provenance are retained in the linked manifest, pinned by package name, exact version, source URL and SHA-256, without build-time network requests. Before signing, the collector checks actual App packages and PPTist's installed production dependency closure, retaining license texts, NOTICEs and sub-license directories under `licenses/dependencies/`, with an exact-version manifest. Missing text or mismatched supplement versions/hashes abort packaging; only package-relative paths are recorded, never user data or entire READMEs.
+
+AWS 三个缺少独立 LICENSE 的包使用有 Amazon 版权的仓库级 Apache-2.0 正文：来源为 manifest 所列 main 分支快照，以内容 hash 固定，不宣称是对应包的精确源码 tag 或原包内文件。`proxy-agent-negotiate@1.1.0` 的精确包声明 MIT、作者为 Nathan Rajlich，但包与证明的源码目录未提供独立 LICENSE；分发方提供 SPDX 标准 MIT 文本与透明 NOTICE，保留原作者字段、不虚构版权年份，不将模板当作上游原 LICENSE。其包清单原始 hash 与 npm attestation/源码 commit 一并记录。standardwebhooks 保留精确 commit 的 libraries/MIT 许可及 Deno 源文件版权注释。空 npm `https@1.0.0` 仅有元数据、没有实现：仅在验证版本、目录内容和 Node builtin 解析后从 App 排除，不能对真实实现静默裁剪。
+
+For the three AWS packages lacking individual LICENSE files, the supplement is the repository-level Apache-2.0 text with Amazon copyright, pinned to the recorded main-branch snapshot's content hash, not claimed to be an exact package tag or original package file. `proxy-agent-negotiate@1.1.0` declares MIT and names Nathan Rajlich, but publishes no separate license file in the package or attested source directory. The distributor supplies standard SPDX MIT text and an explicit NOTICE, preserves the original author field, asserts no copyright year, and does not claim the template is an upstream LICENSE. Original manifest hashes, npm attestation and source commit are recorded. standardwebhooks retains its exact-commit libraries/MIT license and Deno source copyright comments. The empty npm `https@1.0.0` metadata placeholder has no implementation and is excluded only after verifying its version, contents and Node builtin resolution; actual implementation changes fail closed.
+
+PPTist 的 `hfmath@0.0.2`（ISC）、`number-precision@1.6.0`、`good-listener@1.2.2`、`select@1.1.2`、`delegate@3.2.0`（MIT）也缺独立完整许可文件，采用相同的精确版本白名单、原包清单 hash 与透明分发方标准文本补件；后三者保留精确源码 commit README 的 `© Zeno Rocha` 原段。README 有完整正文的 `agent-base@6.0.2` 与 `https-proxy-agent@5.0.1` 则原样提取许可章节；`undici-types@5.26.5` 保留精确源码 commit 的 LICENSE。
+
+The five named PPTist packages also lack separate complete license files and use the same exact-version, original-manifest-hash, transparent distributor-supplied standard-text policy (ISC for hfmath; MIT for the other four), with original author metadata and no invented year/holder. The three Zeno Rocha packages retain the exact-commit README copyright section verbatim. Complete README license sections are extracted verbatim for agent-base and https-proxy-agent; undici-types retains its exact-source-commit LICENSE. These exceptions are explicit reviewed allowlists, not automatic SPDX-to-license generation for arbitrary packages.
+
+PPTist 源码归档构建工具 tar（仅开发依赖）使用其 BlueOak-1.0.0 许可，不作为 App 生产依赖随包分发。The source-archive build tool tar is a development-only dependency under BlueOak-1.0.0, not an App production runtime dependency.
 
 ## Inter 界面字体 / Interface typeface
 

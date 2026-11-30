@@ -27,6 +27,10 @@ module.exports = {
         }
       }
     : {}),
+  afterPack: async (context) => {
+    const { afterPack } = await import("./scripts/package-licenses.mjs");
+    await afterPack(context);
+  },
   files: [
     "desktop/**/*.cjs",
     "dist/src/**/*",
@@ -76,7 +80,11 @@ module.exports = {
     "!node_modules/**/test{,s}/**",
     "!node_modules/**/example{,s}/**",
     ...(componentMode === "base" ? ["!web/assets/pptist/generated/**/*"] : []),
-    "!**/.DS_Store"
+    "!**/.DS_Store",
+    "!**/._*",
+    "!**/.eslintcache",
+    "!**/.cache/**/*",
+    "!**/.npm/**/*"
   ],
   extraResources: [
     ...(bundleComponents

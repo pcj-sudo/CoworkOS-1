@@ -1,0 +1,5 @@
+hfmath 0.0.2
+License declaration (exact package metadata): ISC
+Author metadata: empty string ("")
+No separate full upstream license file found in this package or its exact source commit. Standard terms are supplied by distributor from SPDX, not represented as an original upstream LICENSE. No copyright year or holder is invented; SPDX placeholders are not assertions.
+Exact upstream source commit: 1c26158b7ed913b22366c855cfda6f2fa2a727a8

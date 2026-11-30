@@ -1,0 +1,3 @@
+# Preserve hash-verified upstream license excerpts, including their final blank lines.
+licenses/third-party/agent-base-6.0.2-LICENSE.txt -whitespace
+licenses/third-party/https-proxy-agent-5.0.1-LICENSE.txt -whitespace

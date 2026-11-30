@@ -1,0 +1,5 @@
+proxy-agent-negotiate 1.1.0
+Author (verbatim from the exact published package manifest): Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)
+The package declares MIT. No separate upstream license file was published in this package or its attested source directory. Standard MIT text is supplied by the distributor from SPDX and is not represented as an upstream LICENSE. No copyright year is asserted. SPDX template placeholders are not copyright assertions.
+Attested source commit: b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16
+Source: https://github.com/TooTallNate/proxy-agents/tree/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate

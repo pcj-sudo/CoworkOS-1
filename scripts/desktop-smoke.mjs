@@ -20,6 +20,8 @@ import { join, resolve, basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { startNativeApplicationMonitor } from "./native-application-monitor.mjs";
 import { desktopSmokeEnvironment, prepareDesktopSmokeComponents } from "./desktop-smoke-env.mjs";
+import { readNativeChromeLayout } from "./desktop-smoke-layout.mjs";
+import { auxiliaryRequestReply } from "../test/auxiliary-request.mjs";
 import { signAsync } from "@electron/osx-sign";
 import { confirmApplicationWorkspace } from "../e2e/application-workspace-helper.js";
 import { loadCurrentApplication } from "../e2e/application-context-helper.js";
@@ -101,6 +103,15 @@ const model = createServer(async (req, res) => {
   let raw = "";
   for await (const chunk of req) raw += chunk;
   const request = JSON.parse(raw);
+  const auxiliary = auxiliaryRequestReply(request);
+  if (auxiliary) {
+    // Prefix-sharing sidecars must not consume Main's reasoning gates or tool script.
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(
+      `data: ${JSON.stringify({ id: "desktop-auxiliary", object: "chat.completion.chunk", created: 1, model: "desktop-fixture", choices: [{ index: 0, delta: { role: "assistant", content: auxiliary.text }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`
+    );
+    return;
+  }
   requests.push(request);
   res.writeHead(200, { "content-type": "text/event-stream" });
   if (hold) {
@@ -472,22 +483,35 @@ async function verifyNativeChrome(page) {
 
   await native.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(752, 700));
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(752);
-  const layout = await page.evaluate(() => {
-    const header = document.querySelector(".app-topbar").getBoundingClientRect();
+  await expect(sidebar).toBeVisible();
+  await expect(page.locator(".app-topbar .window-controls > button:visible")).toHaveCount(3);
+  await expect(page.locator("#output-pane-toggle")).toBeVisible();
+  const layout = await page.evaluate(readNativeChromeLayout);
+  const nativeLayout = await native.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
     return {
-      width: document.documentElement.clientWidth,
-      scroll: document.documentElement.scrollWidth,
-      buttons: [...document.querySelectorAll(".app-topbar button")].map((el) => {
-        const r = el.getBoundingClientRect();
-        return { left: r.left, right: r.right, bottom: r.bottom - header.top };
-      })
+      id: win.id,
+      fullscreen: win.isFullScreen(),
+      bounds: win.getBounds(),
+      content: win.getContentBounds(),
+      lights: win.getWindowButtonPosition()
     };
   });
+  console.log("Native chrome layout:", JSON.stringify({ layout, nativeLayout }));
   expect(layout.scroll).toBeLessThanOrEqual(layout.width);
-  for (const button of layout.buttons) {
-    expect(button.left).toBeGreaterThanOrEqual(104);
-    expect(button.right).toBeLessThanOrEqual(layout.width);
-    expect(button.bottom).toBeLessThanOrEqual(64);
+  expect(layout.platform).toBe("darwin");
+  expect(layout.fullscreen).toBe("false");
+  expect(layout.paddingLeft).toBe("104px");
+  expect(nativeLayout.fullscreen).toBe(false);
+  expect(nativeLayout.content).toEqual(nativeLayout.bounds);
+  expect(nativeLayout.lights).toEqual({ x: 18, y: 25 });
+  const visibleButtons = layout.buttons.filter((button) => button.visible);
+  expect(visibleButtons.length).toBeGreaterThanOrEqual(4);
+  for (const button of visibleButtons) {
+    const metadata = JSON.stringify(button);
+    expect(button.left, metadata).toBeGreaterThanOrEqual(104);
+    expect(button.right, metadata).toBeLessThanOrEqual(layout.width);
+    expect(button.bottom, metadata).toBeLessThanOrEqual(64);
   }
   await native.evaluate(
     ({ BrowserWindow }, bounds) => BrowserWindow.getAllWindows()[0].setBounds(bounds),

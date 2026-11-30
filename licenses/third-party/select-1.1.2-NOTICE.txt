@@ -1,0 +1,12 @@
+select 1.1.2
+License declaration (exact package metadata): MIT
+Author (verbatim metadata): upstream metadata does not specify
+No separate full upstream license file found in this package or its exact source commit. Standard terms are supplied by distributor from SPDX, not represented as an original upstream LICENSE. No copyright year or holder is invented; SPDX placeholders are not assertions.
+Exact upstream source commit: 53e4a21d674cdfb09026e0474d95dc3779e7ff4a
+
+Verbatim upstream README attribution section:
+## License
+
+[MIT License](http://zenorocha.mit-license.org/) © Zeno Rocha
+
+Source: https://raw.githubusercontent.com/zenorocha/select/53e4a21d674cdfb09026e0474d95dc3779e7ff4a/readme.md
