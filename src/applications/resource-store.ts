@@ -146,6 +146,11 @@ export class ResourceStore {
     );
   }
 
+  /** Metadata readers and writers share owner-aware recovery across restarts. */
+  private withMetadataLock<T>(metadataPath: string, action: () => Promise<T>): Promise<T> {
+    return withFileLock(metadataPath, action, { recoverDeadOwner: true });
+  }
+
   async createResource(input: {
     project?: ApplicationProject | null;
     appType: string;
@@ -299,7 +304,7 @@ export class ResourceStore {
     const paths = this.paths(appType, resourceId);
     // Readers use the same lock as writers, so content and revision cannot come
     // from opposite sides of a protocol transaction.
-    return withFileLock(paths.metadata, async () => {
+    return this.withMetadataLock(paths.metadata, async () => {
       await this.recoverLocked(appType, resourceId);
       const resource = await this.reconcileLocked(appType, resourceId);
       await this.assertSourceCurrentLocked(resource);
@@ -430,7 +435,7 @@ export class ResourceStore {
     const appType = await this.resolveAppType(resourceId);
     const operationId = safeIdentifier(input.operationId, "operationId");
     const paths = this.paths(appType, resourceId);
-    return withFileLock(paths.metadata, async () => {
+    return this.withMetadataLock(paths.metadata, async () => {
       await this.recoverLocked(appType, resourceId);
       // Reconcile inside the lock: an external edit that landed since the last
       // read has to be visible before a revision check means anything.
@@ -574,7 +579,7 @@ export class ResourceStore {
 
   async saveSourceFile(resourceId: string, expectedRevision?: number): Promise<WorkspaceResource> {
     const appType = await this.resolveAppType(resourceId);
-    return withFileLock(this.paths(appType, resourceId).metadata, async () => {
+    return this.withMetadataLock(this.paths(appType, resourceId).metadata, async () => {
       await this.recoverLocked(appType, resourceId);
       const resource = await this.reconcileLocked(appType, resourceId);
       if (resource.status === "recovery_required")
@@ -810,7 +815,7 @@ export class ResourceStore {
    */
   async rename(appType: string, resourceId: string, title: string): Promise<WorkspaceResource> {
     const paths = this.paths(appType, resourceId);
-    return withFileLock(paths.metadata, async () => {
+    return this.withMetadataLock(paths.metadata, async () => {
       // Recover interrupted writes before renaming so pending transactions
       // cannot recreate the document at its former path.
       await this.recoverLocked(appType, resourceId);
@@ -858,7 +863,7 @@ export class ResourceStore {
   }): Promise<{ resource: WorkspaceResource; path: string }> {
     const appType = await this.appTypeOf(input.resourceId);
     const paths = this.paths(appType, input.resourceId);
-    return withFileLock(paths.metadata, async () => {
+    return this.withMetadataLock(paths.metadata, async () => {
       await this.recoverLocked(appType, input.resourceId);
       const resource = await this.reconcileLocked(appType, input.resourceId);
       if (resource.revision !== input.revision)
@@ -1084,7 +1089,7 @@ export class ResourceStore {
     const resource = await this.readMetadata(appType, resourceId);
     const body = await this.files.readIfPresent(resource);
     if (body === undefined || contentVersion(body) === resource.contentVersion) return resource;
-    return withFileLock(this.paths(appType, resourceId).metadata, () =>
+    return this.withMetadataLock(this.paths(appType, resourceId).metadata, () =>
       this.reconcileLocked(appType, resourceId)
     );
   }
@@ -1172,9 +1177,7 @@ export class ResourceStore {
         if (missing(error)) continue;
         throw error;
       }
-      await withFileLock(paths.metadata, () => this.recoverLocked(appType, resourceId), {
-        recoverDeadOwner: true
-      });
+      await this.withMetadataLock(paths.metadata, () => this.recoverLocked(appType, resourceId));
       return;
     }
   }
