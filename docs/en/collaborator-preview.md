@@ -1,30 +1,44 @@
-# Collaborator preview
+# Collaborator preview: source and local builds
 
 [中文](../collaborator-preview.md) | English
 
-This candidate is distributed by the [pcj-sudo/CoworkOS-1](https://github.com/pcj-sudo/CoworkOS-1) fork, not as an official RUC-NLPIR release. The candidate branch is `release/collab-preview-1` and version is `0.1.4-collab.1`. The fork's GitHub Release notes and attachment manifest identify the actual publication state, immutable tag, commit, checksums and verification results.
+This source snapshot is delivered through the `release/collab-preview-1` branch of the [pcj-sudo/CoworkOS-1](https://github.com/pcj-sudo/CoworkOS-1) fork. It is not an official RUC-NLPIR release. The source version is `0.1.4-collab.1`; use the commit recorded by the checkout. Installers are built and handed over locally only: this delivery does not upload a GitHub Release, create a candidate tag, or publish an npm package.
 
-## Installation and updates
+## Get and build
 
-This preview targets macOS 14+ on Apple Silicon (arm64) only. Intel Macs, Windows and Linux are outside this package's supported scope. Download the Release DMG, verify SHA-256 and install into Applications; Node, npm and source checkout are not required. The candidate is ad-hoc signed, without Developer ID signing or Apple notarization. Follow macOS prompts and Privacy & Security approval; do not disable Gatekeeper or reset all system permissions. See [installation](getting-started.md).
+Use Node >=22.19.0 and npm. macOS desktop builds also need Xcode Command Line Tools and a Swift compiler compatible with the selected macOS SDK; the verified build ran on an Apple Silicon Mac. Desktop builds and runtime on other platforms were not verified for this delivery.
 
-Configure your own model connection and credentials and grant system permissions as needed. Do not use the publisher's credentials or workspace. Back up existing data and preferably use a separate system account for initial testing: the default application data location is shared with the regular desktop application. See [data layout](../task-workspace-layout.md).
+```sh
+git clone --branch release/collab-preview-1 https://github.com/pcj-sudo/CoworkOS-1.git
+cd CoworkOS-1
+git rev-parse HEAD
+npm ci
+npm run build:cli
+npm run verify
+```
 
-This fork candidate updates manually through GitHub DMGs. It does not publish npm packages or an independent automatic update feed. Existing in-app updates still target upstream npm releases, not subsequent fork candidates; obtain updates from this fork's Releases. Never replace an already published candidate's assets with a different build under the same version.
+To prepare local desktop resources, run `npm run desktop:prepare`; this builds the CLI, UI resources and native helpers. See [development guide](development.md) for local development. Run `npm run desktop:dist` to create an Apple Silicon DMG and checksum locally without uploading them. Without Developer ID configuration the build is ad-hoc signed and not notarized, targeting macOS 14+ arm64. Follow system prompts and Privacy & Security approval; do not disable Gatekeeper. Do not run release, upload or npm publish commands. If Swift reports an SDK/compiler mismatch, select or install a compatible SDK instead of skipping the compile check.
 
-## Included changes
+Pull later source updates from the same branch and rebuild. Existing in-app updates still point to the upstream npm source and are not a source update channel for this fork. The machine-bound development launcher and local generated directories are not part of this source delivery.
+
+## Data and included changes
+
+Configure your own model connection and credentials. Do not use the publisher's credentials or workspace. Back up existing data before running the source build and preferably use a separate system account; the default application data location is shared with the regular desktop application. See [data layout](../task-workspace-layout.md).
 
 - Codex history discovery, selection, native media, source preservation, continuation compaction and reimport after deletion.
 - Context preparation for new conversations, manual compaction and related conversation actions.
-- Conversation titles and run-duration estimates, including bounded auxiliary retries, cancellation and safe terminal diagnostics.
-- Related sidebar, conversation view, desktop recovery and regression tests.
+- Conversation titles and run-duration estimates, with bounded auxiliary retries, cancellation and safe terminal diagnostics.
+- Related sidebar, conversation view, desktop recovery and regression coverage; fixes for opening an application with zero instances and for same-process memory write contention.
+- Reproducible PPTist source archives and third-party license collection and provenance checks.
 
-Upgrading an existing imported conversation is not an automatic installation migration. It requires a separate explicit operation; back up first and do not overwrite old records to repair history.
+Existing imported-conversation upgrades were not run on user data. They are explicit operations rather than startup migrations; back up first and do not overwrite old records to repair history.
 
 ## Verification and limitations
 
-Source builds, deterministic tests, browser tests, packaged smoke tests, real model checks and installation on another clean Mac are separate evidence. Consult the Release's recorded results; unexecuted, failed or skipped checks are not passes. Local fake models do not establish real-provider behavior, speech input, computer-control permissions or model quality. The publisher cannot substitute for the collaborator's first-install validation on another machine.
+A clean checkout installed the locked dependencies and completed the source build, including macOS desktop resources. Related memory regressions passed 155/155; license/archive regressions passed 12/12; native CAD and document attachment checks passed in isolated environments. The first full Node run had failures, and the full browser run was not completed; those results are not rewritten as full passes. See [local testing](testing-local-run.md).
 
-The default light package obtains CAD/Blender from the existing public component release source on first launch; components are not automatically copied to each fork tag. Normal conversations remain available during downloads. See [applications and components](optional-components.md) for origins and licensing. Local HTTP component tests do not replace actual cold-download and native-export checks.
+Local application smoke and component preparation checks use isolated data and a fake model. They do not establish behavior on another clean Mac, real model quality, speech input, system-control permissions, actual public component cold downloads or every native export path. Native branches requiring system input permissions are explicitly skipped. The local candidate is ad-hoc signed, without Developer ID or Apple notarization; it does not establish first-install behavior on another machine.
 
-Source and licenses accompany the immutable tag. Project-owned code uses [MIT](../../LICENSE); third-party dependencies retain their own terms, documented in [third-party notices](../../THIRD_PARTY_NOTICES.md). The corresponding PPTist source and license must accompany the candidate App and be checked among Release attachments. See [Mac release requirements](mac-release.md).
+The default light desktop configuration prepares CAD/Blender from the existing public component source; ordinary conversations can continue while downloads run. Components are not copied into this fork branch. See [applications and components](optional-components.md) for origins and licensing.
+
+Project-owned code uses [MIT](../../LICENSE); third-party dependencies retain their own terms, documented in [third-party notices](../../THIRD_PARTY_NOTICES.md). If you distribute an App yourself, retain the corresponding PPTist source, AGPL license and third-party notices and complete [Mac release requirements](mac-release.md) separately; this source delivery does not replace those obligations.
