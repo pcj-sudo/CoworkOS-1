@@ -67,6 +67,26 @@ test("four built-in apps open from the keyboard with consistent light, dark and 
 }, testInfo) => {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Ready-state UI metadata only: this does not install or validate CadQuery.
+  // Missing-component recovery is exercised separately in component-entry.spec.js.
+  await page.route("**/api/components", (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    return route.fulfill({
+      json: {
+        components: [
+          {
+            id: "cadquery",
+            phase: "ready",
+            enabled: true,
+            available: true,
+            supported: true,
+            installing: false,
+            dependencies: []
+          }
+        ]
+      }
+    });
+  });
   await page.goto(dashboard.base);
   const response = await page.request.get(`${dashboard.base}/api/applications`);
   expect(response.ok()).toBe(true);

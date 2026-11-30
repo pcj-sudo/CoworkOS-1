@@ -94,6 +94,20 @@ export interface MemoryCompaction {
 
 /** User-owned state, deliberately outside any Task. Missing is empty; corrupt is an error. */
 export class UserMemoryStore {
+  private static readonly pendingMutations = new Map<string, Promise<unknown>>();
+
+  /** Admit local transactions in FIFO order before spending the external lock budget. */
+  private static enqueueMutation<T>(path: string, work: () => Promise<T>): Promise<T> {
+    const key = resolve(path);
+    const previous = this.pendingMutations.get(key) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(work);
+    const tracked = next.finally(() => {
+      if (this.pendingMutations.get(key) === tracked) this.pendingMutations.delete(key);
+    });
+    this.pendingMutations.set(key, tracked);
+    return tracked;
+  }
+
   constructor(readonly path = userMemoryPath()) {}
   private profileCache?: { source: string; profile: UserMemoryProfile };
   private get foreground() {
@@ -701,34 +715,36 @@ export class UserMemoryStore {
   }
 
   private async mutate<T>(change: (document: UserMemoryDocument) => T | Promise<T>): Promise<T> {
-    await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
-    return withFileLock(
-      this.path,
-      async () => {
-        const document = await this.read();
-        const result = await change(document);
-        const temporary = `${this.path}.tmp-${randomUUID()}`;
-        try {
-          await writeFile(
-            temporary,
-            `${JSON.stringify(userMemoryDocumentSchema.parse(document), null, 2)}\n`,
-            {
-              flag: "wx",
-              mode: 0o600
-            }
-          );
-          await rename(temporary, this.path);
-          // A projection failure cannot turn an already committed mutation into a failed operation.
-          await this.publishProfile(document).catch(() => {
-            this.profileCache = undefined;
-          });
-        } finally {
-          await rm(temporary, { force: true });
-        }
-        return result;
-      },
-      { recoverDeadOwner: true, timeoutMs: 250 }
-    );
+    return UserMemoryStore.enqueueMutation(this.path, async () => {
+      await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
+      return withFileLock(
+        this.path,
+        async () => {
+          const document = await this.read();
+          const result = await change(document);
+          const temporary = `${this.path}.tmp-${randomUUID()}`;
+          try {
+            await writeFile(
+              temporary,
+              `${JSON.stringify(userMemoryDocumentSchema.parse(document), null, 2)}\n`,
+              {
+                flag: "wx",
+                mode: 0o600
+              }
+            );
+            await rename(temporary, this.path);
+            // A projection failure cannot turn an already committed mutation into a failed operation.
+            await this.publishProfile(document).catch(() => {
+              this.profileCache = undefined;
+            });
+          } finally {
+            await rm(temporary, { force: true });
+          }
+          return result;
+        },
+        { recoverDeadOwner: true, timeoutMs: 250 }
+      );
+    });
   }
 }
 

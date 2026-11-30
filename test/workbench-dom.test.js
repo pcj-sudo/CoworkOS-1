@@ -1247,10 +1247,11 @@ test("clicking an application opens it without demanding a filename", async (t) 
   assert.equal(navButton.getAttribute("aria-expanded"), "false");
 });
 
-test("the launcher omits runtime applications without a UI and hides empty instance lists", async (t) => {
+test("empty application entries launch again after their last instance closes", async (t) => {
   const { $, click, restore } = browser();
   t.after(restore);
   let instances = [];
+  let launches = 0;
   const panel = createAppsPanel({
     navButton: $("#apps-nav"),
     panel: $("#apps-panel"),
@@ -1271,28 +1272,56 @@ test("the launcher omits runtime applications without a UI and hides empty insta
           }
         ]
       }),
-      listResources: async () => ({ resources: [] })
+      listResources: async () => ({ resources: [] }),
+      openStandaloneApplication: async (appType) => {
+        assert.equal(appType, "text-editor");
+        const appInstanceId = `app_${++launches}`;
+        return { appInstance: { appInstanceId }, taskId: "workspace" };
+      }
     },
     getTaskId: () => undefined,
     supportsApplication: (appType) => appType === "text-editor",
-    getOpenApplications: () => instances
+    getOpenApplications: () => instances,
+    onOpened: ({ appInstanceId }) => {
+      instances.push({ tabId: `window:${appInstanceId}`, appType: "text-editor", title: "我的草稿" });
+    },
+    onCloseInstance: (tabId) => {
+      instances = instances.filter((entry) => entry.tabId !== tabId);
+    }
   });
   t.after(() => panel.close());
   await panel.toggle();
   assert.equal($('[data-create-app="runtime-only"]'), null);
-  const toggle = $('[data-toggle-instances="text-editor"]');
-  assert.equal(toggle.hidden, false);
-  instances = [{ tabId: "window:1", appType: "text-editor", title: "我的草稿", workspaceRoot: "/work" }];
-  panel.updateInstances();
-  assert.equal(toggle.hidden, false);
-  click(toggle);
-  assert.equal($('[data-app-instances="text-editor"]').hidden, false);
-  assert.match($('[data-app-instances="text-editor"]').textContent, /我的草稿/);
-  instances = [];
-  panel.updateInstances();
-  assert.equal(toggle.hidden, false);
-  assert.equal($('[data-app-instances="text-editor"]').hidden, true);
-  assert.equal($('[data-app-instances="text-editor"]').textContent, "");
+  for (const expectedLaunches of [1, 2]) {
+    const emptyToggle = $('[data-toggle-instances="text-editor"]');
+    assert.equal(emptyToggle.hidden, false);
+    assert.equal(emptyToggle.getAttribute("aria-label"), "打开文本编辑器");
+    assert.equal(emptyToggle.hasAttribute("aria-expanded"), false);
+    assert.equal(emptyToggle.querySelector(".app-tile-count").hidden, true);
+    click(emptyToggle);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(launches, expectedLaunches, "the app name creates a fresh standalone instance");
+    assert.equal(panel.isOpen, false);
+    await panel.toggle();
+    const toggle = $('[data-toggle-instances="text-editor"]');
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(toggle.getAttribute("aria-label"), "展开文本编辑器的实例");
+    click(toggle);
+    const list = $('[data-app-instances="text-editor"]');
+    assert.equal(list.hidden, false);
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(list.querySelectorAll("[data-open-instance]").length, 1);
+    click(toggle);
+    assert.equal(list.hidden, true);
+    click(toggle);
+    click(list.querySelector("[data-close-instance]"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(instances.length, 0);
+    assert.equal(list.hidden, true);
+    assert.equal(list.textContent, "");
+    assert.equal(toggle.hasAttribute("aria-expanded"), false);
+    assert.equal(toggle.getAttribute("aria-label"), "打开文本编辑器");
+  }
 });
 
 test("with no conversation open, the application window is standalone", async (t) => {

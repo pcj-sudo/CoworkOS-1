@@ -42,6 +42,29 @@ for (const { appType, componentId, selector } of [
       await confirmApplicationWorkspace(page);
       const editor = page.locator("[data-app-mount]:not([hidden])");
       await expect(editor.locator("[data-component-manager]")).toHaveCount(0);
+      if (appType === "cad") {
+        const warning = editor.locator("[data-cad-component-entry]");
+        for (const theme of ["light", "dark"]) {
+          await page.setViewportSize({ width: 1440, height: 900 });
+          await page.locator("#user-menu-button").click();
+          await page.locator("#appearance-select").selectOption(theme);
+          await page.keyboard.press("Escape");
+          await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+          for (const width of [1440, 320]) {
+            await page.setViewportSize({ width, height: 900 });
+            await expect(warning).toBeVisible();
+            await expect(warning.locator("p")).toHaveText("精确建模组件不可用");
+            await expect(warning.locator(selector)).toBeEnabled();
+            expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+              width
+            );
+            const box = await warning.locator(selector).boundingBox();
+            expect(box.x).toBeGreaterThanOrEqual(0);
+            expect(box.x + box.width).toBeLessThanOrEqual(width);
+          }
+        }
+        await page.setViewportSize({ width: 1440, height: 900 });
+      }
       await editor.locator(selector).click();
       const settings = page.getByRole("dialog", { name: "应用与组件", exact: true });
       await expect(settings).toBeVisible();

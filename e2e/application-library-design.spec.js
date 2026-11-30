@@ -29,7 +29,11 @@ test("the application sidebar stays short while every preserved file remains sea
       ["light", 1440],
       ["dark", 320]
     ]) {
-      await page.emulateMedia({ colorScheme: theme });
+      await page.setViewportSize({ width: 1440, height: 760 });
+      await page.locator("#user-menu-button").click();
+      await page.locator("#appearance-select").selectOption(theme);
+      await page.keyboard.press("Escape");
+      await expect(page.locator("html")).toHaveAttribute("data-appearance", theme);
       await page.setViewportSize({ width, height: 760 });
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       if (!(await all.isVisible())) await page.getByRole("button", { name: "切换侧栏", exact: true }).click();

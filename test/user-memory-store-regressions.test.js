@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { USER_MEMORY_MAX_CONTEXT_CHARS } from "../dist/src/domain/user-memory.js";
 import {
@@ -332,6 +332,77 @@ test("a live data-lock owner causes a short failure without blocking reads or lo
   assert.ok(result.elapsed < 1000);
   assert.equal(await readFile(store.path, "utf8"), original);
   assert.equal(await readFile(`${store.path}.lock/owner.json`, "utf8"), owner);
+});
+
+test("local memory mutation tails survive rejection, isolate paths and release their registry entries", async (t) => {
+  const { root, store } = await fixture(t);
+  const gate = Promise.withResolvers();
+  const events = [];
+  // Inspect the private admission queue only to verify its ownership and cleanup lifecycle.
+  const first = UserMemoryStore.enqueueMutation(store.path, async () => {
+    events.push("first");
+    await gate.promise;
+    throw new Error("controlled transaction failure");
+  });
+  const failed = assert.rejects(first, /controlled transaction failure/);
+  const next = UserMemoryStore.enqueueMutation(resolve(root, ".", "memory.json"), async () => {
+    events.push("next");
+    return "continued";
+  });
+  try {
+    const other = new UserMemoryStore(join(root, "independent.json"));
+    await other.setEnabled(true);
+    assert.equal((await other.read()).enabled, true);
+    assert.deepEqual(events, ["first"]);
+    assert.equal(UserMemoryStore.pendingMutations.has(resolve(store.path)), true);
+    assert.equal(UserMemoryStore.pendingMutations.has(resolve(other.path)), false);
+  } finally {
+    gate.resolve();
+    await Promise.allSettled([first, next]);
+  }
+  await failed;
+  assert.equal(await next, "continued");
+  assert.deepEqual(events, ["first", "next"]);
+  assert.equal(UserMemoryStore.pendingMutations.has(resolve(store.path)), false);
+  await store.remember({ content: "after failure", category: "preference", scope: "user", source });
+  assert.equal((await store.read()).entries[0].content, "after failure");
+  assert.equal(UserMemoryStore.pendingMutations.has(resolve(store.path)), false);
+});
+
+test("foreground intake retains its short lock budget while a local mutation waits", async (t) => {
+  const { store } = await fixture(t);
+  const gate = Promise.withResolvers();
+  const pending = UserMemoryStore.enqueueMutation(store.path, () => gate.promise);
+  const lock = `${store.path}.inbox-index.lock`;
+  await mkdir(lock);
+  const owner = JSON.stringify({ token: randomUUID(), pid: process.pid, host: hostname() });
+  await writeFile(`${lock}/owner.json`, owner);
+  let timer;
+  try {
+    const foreground = new UserMemoryStore(store.path);
+    const started = Date.now();
+    await Promise.race([
+      (async () => {
+        await foreground.taskForegroundActive("task", "run");
+        await assert.rejects(
+          foreground.enqueueForegroundLearning({ taskId: "task", runId: "run", text: firstSpeech }),
+          /timed out acquiring file lock/
+        );
+        assert.equal(await foreground.isForegroundActive(), true);
+      })(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("foreground waited behind a local mutation")), 1000);
+      })
+    ]);
+    assert.ok(Date.now() - started < 1000);
+    assert.equal(await readFile(`${lock}/owner.json`, "utf8"), owner);
+    assert.equal(UserMemoryStore.pendingMutations.has(resolve(store.path)), true);
+  } finally {
+    clearTimeout(timer);
+    gate.resolve();
+    await pending;
+  }
+  assert.equal(UserMemoryStore.pendingMutations.has(resolve(store.path)), false);
 });
 
 test("a fresh data lock left by a dead local owner is recovered immediately", async (t) => {

@@ -57,7 +57,7 @@ export function appsPanelModel({ applications = [], resources = [], openResource
 
 export function renderAppsPanel(model, { appLabels = {} } = {}) {
   const tileContent = (entry) =>
-    ui`<button class="app-tile" type="button" data-toggle-instances="${esc(entry.appType)}" title="${esc(entry.displayName)}" aria-label="展开${esc(entry.displayName)}的实例" aria-expanded="false">
+    ui`<button class="app-tile" type="button" data-toggle-instances="${esc(entry.appType)}" title="${esc(entry.displayName)}" aria-label="打开${esc(entry.displayName)}">
         <span class="app-tile-icon">${applicationIcon(entry.appType, entry.icon)}</span>
         <span class="app-tile-copy"><strong>${esc(entry.displayName)}</strong></span>
       <span class="app-tile-count" hidden></span></button><button type="button" class="app-instance-create" data-create-app="${esc(entry.appType)}" aria-label="新建${esc(entry.displayName)}实例" title="新建${esc(entry.displayName)}实例">${icon("plus")}</button>`;
@@ -140,11 +140,17 @@ export function createAppsPanel({
       const group = list.parentElement;
       const toggle = group.querySelector("[data-toggle-instances]");
       toggle.hidden = false;
-      toggle.setAttribute("aria-expanded", String(!list.hidden));
-      toggle.setAttribute(
-        "aria-label",
-        ui`${list.hidden ? ui("展开") : ui("收起")}${applicationLabel(type, applications?.find((app) => app.appType === type)?.displayName || type)}的实例`
+      const displayName = applicationLabel(
+        type,
+        applications?.find((app) => app.appType === type)?.displayName || type
       );
+      if (entries.length) {
+        toggle.setAttribute("aria-expanded", String(!list.hidden));
+        toggle.setAttribute("aria-label", ui`${list.hidden ? ui("展开") : ui("收起")}${displayName}的实例`);
+      } else {
+        toggle.removeAttribute("aria-expanded");
+        toggle.setAttribute("aria-label", ui`打开${displayName}`);
+      }
       let count = group.querySelector(".app-tile-count");
       if (!count) {
         count = document.createElement("span");
@@ -202,8 +208,12 @@ export function createAppsPanel({
     }
     const type = event.target.closest("[data-toggle-instances]")?.dataset.toggleInstances;
     if (type) {
-      expanded.has(type) ? expanded.delete(type) : expanded.add(type);
-      updateInstances();
+      if (!getOpenApplications().some((entry) => entry.appType === type)) {
+        void openApplication(type);
+      } else {
+        expanded.has(type) ? expanded.delete(type) : expanded.add(type);
+        updateInstances();
+      }
       return;
     }
     const closeId = event.target.closest("[data-close-instance]")?.dataset.closeInstance;
