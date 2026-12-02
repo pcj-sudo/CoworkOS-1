@@ -592,7 +592,7 @@
             <div class="workspace-start">
               <strong>从一个任务或文档开始</strong>
               <p>先在输入框准备任务，或打开应用编辑文档。运行任务前，连接模型并选择项目文件夹。</p>
-              <small>开始协作后，这里会显示产出物、运行用量和智能体团队。</small>
+              <small>开始协作后，这里会显示产出物和运行用量。</small>
             </div>
             <div class="output-section">
               <div class="output-section-title">
@@ -606,27 +606,45 @@
             <div class="right-body" id="detail-body"></div>
             <section id="team-view" class="team-section" aria-labelledby="team-heading">
               <h3 class="output-section-title" id="team-heading">智能体团队</h3>
-              <div
-                class="agent-galaxy"
-                id="agent-galaxy"
-                role="group"
-                aria-label="智能体星系，点击星体查看执行轨迹"
-              ></div>
-              <div class="team-summary">
-                <div>
-                  <span class="team-status-dot" id="team-status-dot"></span
-                  ><strong id="team-caption-text">空闲中</strong
-                  ><small id="team-count-label">等待新任务</small>
+              <div id="team-backends" class="team-backends">
+                <div class="team-backends-heading">
+                  <span id="team-backends-label">子智能体类型</span>
+                  <button
+                    type="button"
+                    data-refresh-backends
+                    title="刷新智能体状态"
+                    aria-label="刷新智能体状态"
+                  >
+                    <svg class="ui-icon" aria-hidden="true"><use href="#i-refresh" /></svg>
+                  </button>
                 </div>
+                <p data-team-backend-status role="status" hidden></p>
+                <ul aria-labelledby="team-backends-label" aria-live="polite"></ul>
               </div>
-              <div class="member-history">
-                <span>成员记录</span>
-                <div id="team-members" aria-label="查看成员轨迹"></div>
+              <div class="team-session" role="group" aria-labelledby="team-session-heading">
+                <h4 id="team-session-heading">会话成员</h4>
+                <div
+                  class="agent-galaxy"
+                  id="agent-galaxy"
+                  role="group"
+                  aria-label="智能体星系，点击星体查看执行轨迹"
+                ></div>
+                <div class="team-summary">
+                  <div>
+                    <span class="team-status-dot" id="team-status-dot"></span
+                    ><strong id="team-caption-text">空闲中</strong
+                    ><small id="team-count-label">等待新任务</small>
+                  </div>
+                </div>
+                <div class="member-history">
+                  <span>成员记录</span>
+                  <div id="team-members" aria-label="查看成员轨迹"></div>
+                </div>
+                <details id="team-trace-details" class="team-trace-details">
+                  <summary>查看执行轨迹<span>⌄</span></summary>
+                  <section class="team-trace" id="agent-focus" aria-label="智能体执行轨迹"></section>
+                </details>
               </div>
-              <details id="team-trace-details" class="team-trace-details">
-                <summary>查看执行轨迹<span>⌄</span></summary>
-                <section class="team-trace" id="agent-focus" aria-label="智能体执行轨迹"></section>
-              </details>
             </section>
             <section id="monitor-section" class="watch-section" aria-label="本会话的监控" hidden>
               <button id="monitor-manage" class="watch-session-link" type="button" aria-haspopup="dialog">

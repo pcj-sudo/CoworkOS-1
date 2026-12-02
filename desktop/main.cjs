@@ -46,6 +46,7 @@ const { connectRenderer } = require("./renderer-connection.cjs");
 const { createRendererRecovery } = require("./renderer-recovery.cjs");
 const { startBackend } = require("./backend.cjs");
 const { startManagedHermes } = require("./hermes-runtime.cjs");
+const { configureDesktopHermes } = require("./subagent-setup.cjs");
 const { desktopProfile } = require("./profile.cjs");
 const { createDesktopSpeechInput } = require("./speech-input.cjs");
 const { createHarnessTiling } = require("./harness-tiling.cjs");
@@ -63,7 +64,8 @@ if (managedLaunch) process.env.COWORK_DESKTOP_DATA = managedLaunch.userData;
 const profile = desktopProfile({
   isPackaged: app.isPackaged,
   appRoot: app.getAppPath(),
-  appData: app.getPath("appData")
+  appData: app.getPath("appData"),
+  metadata: require("../package.json")
 });
 
 let backend,
@@ -115,6 +117,7 @@ let quitting = false,
   restarting = false,
   restartPromise;
 let updateStoppedBackend = false;
+let pendingSubagentSetup;
 const { createRendererFlush } = require("./renderer-flush.cjs");
 const documents = createRendererFlush(() => mainWindow);
 // Establish the stable profile before Chromium and the single-instance lock use it.
@@ -145,21 +148,30 @@ function openExternalLink(url) {
     .catch(() => dialog.showErrorBox("无法打开链接", "请复制链接后在浏览器中打开。"));
 }
 async function launchBackend() {
+  const modelSettings = await settings.read({ allowUnavailableSecret: true });
+  let claudeEnvironment;
+  if (profile.subagentSetup) {
+    const { readClaudePreference, claudeProfileEnvironment } =
+      await import("../dist/src/runtime/subagent-backends/dev-settings.js");
+    const preference = await readClaudePreference({ ATRIA_HOME: paths.userData });
+    if (preference?.useCoworkModel && preference.profileId)
+      claudeEnvironment = claudeProfileEnvironment(modelSettings, preference.profileId);
+  }
   if (!hermesRuntime) {
     try {
-      hermesRuntime = await startManagedHermes(paths);
+      hermesRuntime = await startManagedHermes(paths, process.env, { settings: modelSettings });
     } catch (error) {
       dialog.showErrorBox("Hermes 未连接", error.message);
-      hermesRuntime = { env: {}, stop: async () => {} };
+      hermesRuntime = { env: { COWORK_HERMES_START_FAILED: "1" }, stop: async () => {} };
     }
   }
   // An unavailable old secret must leave the settings UI reachable for replacement.
-  backend = await startBackend(
-    paths,
-    await settings.read({ allowUnavailableSecret: true }),
-    process.execPath,
-    { ...process.env, ...hermesRuntime.env }
-  );
+  backend = await startBackend(paths, modelSettings, process.execPath, {
+    ...process.env,
+    COWORK_SUBAGENT_SETUP: profile.subagentSetup ? "1" : "0",
+    ...claudeEnvironment,
+    ...hermesRuntime.env
+  });
   await syncComponentAuth(backend, componentAuth, process.env.ATRIA_COMPONENTS_RELEASE_ROOT);
   if (closing || quitting) return;
   const current = backend;
@@ -170,6 +182,82 @@ async function launchBackend() {
   });
   await connectRenderer(backend, session.defaultSession.cookies, () => mainWindow);
 }
+
+ipcMain.handle("bookman:configure-subagent", async (event, input) => {
+  trust(event);
+  if (!profile.subagentSetup || !backend || closing || quitting || restarting)
+    throw new Error("当前无法配置子智能体。");
+  const { id, action, profileId } = input ?? {};
+  const isHermes = id === "hermes";
+  if (
+    (id !== "claude-code" && !isHermes) ||
+    (action !== "reuse" && action !== "disable" && (isHermes || action !== "native"))
+  )
+    throw new Error("无效的子智能体配置操作。");
+  const { validSubagentProfileId } = await import("../dist/src/runtime/subagent-backends/dev-settings.js");
+  if (profileId !== undefined && (action !== "reuse" || !validSubagentProfileId(profileId)))
+    throw new Error("无效的子智能体模型连接。");
+  if (closing || quitting || restarting) throw new Error("当前无法配置子智能体。");
+  restarting = true;
+  let finishSetup;
+  pendingSubagentSetup = new Promise((resolve) => {
+    finishSetup = resolve;
+  });
+  let saved = false;
+  try {
+    const prepare = async () => {
+      if (closing || quitting) throw new Error("应用正在关闭。");
+      await prepareDesktopChange({ backend, documents, action: "修改子智能体配置" });
+    };
+    await prepare();
+    const { desktopBackendEnvironment } = require("./backend-environment.cjs");
+    const env = desktopBackendEnvironment({
+      ...process.env,
+      ATRIA_HOME: paths.userData,
+      COWORK_SUBAGENT_SETUP: "1"
+    });
+    const config = action === "reuse" ? await settings.read({ allowUnavailableSecret: true }) : {};
+    if (isHermes) {
+      await configureDesktopHermes({ paths, env, config, action, profileId, beforeSave: prepare });
+    } else {
+      const { configureClaudeConnection } =
+        await import("../dist/src/runtime/subagent-backends/claude-setup.js");
+      await configureClaudeConnection({
+        env: {
+          ...env,
+          COWORK_API_BASE: config.baseUrl,
+          COWORK_API_KEY: config.apiKey,
+          COWORK_MODEL: config.model
+        },
+        config,
+        action,
+        profileId,
+        signal: AbortSignal.timeout(45_000),
+        beforeSave: prepare
+      });
+    }
+    const previous = backend;
+    saved = true;
+    restartPromise = new Promise((done) => setTimeout(done, 100))
+      .then(async () => {
+        await previous.stop();
+        if (isHermes) {
+          await hermesRuntime?.stop();
+          hermesRuntime = undefined;
+        }
+        if (!closing && !quitting) await launchBackend();
+      })
+      .catch((error) => dialog.showErrorBox("子智能体配置已保存，服务重启失败", error.message))
+      .finally(() => {
+        restarting = false;
+      });
+    return { ok: true };
+  } finally {
+    if (!saved) restarting = false;
+    pendingSubagentSetup = undefined;
+    finishSetup();
+  }
+});
 function createWindow() {
   const icon = applicationIcon();
   mainWindow = new BrowserWindow({
@@ -403,7 +491,11 @@ ipcMain.handle("bookman:save-model", async (event, input) => {
     // Return the IPC response before loading a new document in the renderer.
     restartPromise = new Promise((done) => setTimeout(done, 100))
       .then(() => previous.stop())
-      .then(() => {
+      .then(async () => {
+        if (hermesRuntime?.usesDevModel) {
+          await hermesRuntime.stop();
+          hermesRuntime = undefined;
+        }
         if (!closing && !quitting) return launchBackend();
       })
       .catch((error) => dialog.showErrorBox("模型配置已保存，服务重启失败", error.message))
@@ -596,6 +688,7 @@ app.on("before-quit", (event) => {
       }
     }
     await startupPromise;
+    await pendingSubagentSetup;
     await restartPromise;
     await updates?.dispose();
     await backend?.stop();

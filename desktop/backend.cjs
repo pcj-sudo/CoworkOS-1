@@ -60,6 +60,7 @@ async function startBackend(paths, settings, executable = process.execPath, envi
     settings.apiKey,
     visionEnv.COWORK_VISION_API_KEY,
     settings.webSearch?.exaApiKey,
+    inheritedEnv.COWORK_CLAUDE_CODE_API_KEY,
     inheritedEnv.COWORK_HERMES_API_KEY
   ].filter(Boolean);
   const record = (chunk) =>

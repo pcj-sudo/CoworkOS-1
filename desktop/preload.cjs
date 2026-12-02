@@ -177,6 +177,7 @@ contextBridge.exposeInMainWorld("bookmanDesktop", {
   componentAuthStatus: () => ipcRenderer.invoke("bookman:component-auth-status"),
   saveComponentAuth: (input) => ipcRenderer.invoke("bookman:save-component-auth", input),
   modelStatus: () => ipcRenderer.invoke("bookman:model-status"),
+  configureSubagent: (input) => ipcRenderer.invoke("bookman:configure-subagent", input),
   testModel: (settings) => ipcRenderer.invoke("bookman:test-model", settings),
   // Global policy mutation and human resume stay on the trusted main-frame IPC surface.
   computerUse: (input) => ipcRenderer.invoke("bookman:computer-use", input),

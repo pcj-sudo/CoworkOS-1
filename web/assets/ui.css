@@ -2572,7 +2572,8 @@ textarea {
 .workspace-start small {
   font-size: var(--ui-type-caption);
 }
-.workspace-view.is-empty-task > :not(.workspace-start),
+.workspace-view.is-empty-task > :not(.workspace-start, .team-section),
+.workspace-view.is-empty-task .team-session > :is(.member-history, .team-trace-details:not([open])),
 .workspace-view:not(.is-empty-task) > .workspace-start {
   display: none;
 }

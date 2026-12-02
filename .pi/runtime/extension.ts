@@ -15,6 +15,10 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { configuredSubagentBackends } from "../../dist/src/runtime/subagent-backends/configured.js";
+import {
+  devSubagentEnvironment,
+  subagentSetupEnabled
+} from "../../dist/src/runtime/subagent-backends/dev-settings.js";
 import { CoordinatorRuntime } from "../../dist/src/runtime/coordinator-runtime.js";
 import { experimentDigest } from "../../dist/src/runtime/experiment-digest.js";
 import { ExperimentProgramStore } from "../../dist/src/runtime/experiment-program-store.js";
@@ -178,6 +182,7 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
     projectDirectory,
     secrets: [
       process.env.COWORK_API_KEY,
+      process.env.COWORK_CLAUDE_CODE_API_KEY,
       visionModel?.apiKey,
       config.apiKey,
       process.env.COWORK_SERPER_API_KEY,
@@ -252,7 +257,11 @@ export default async function registerCoworkExtension(pi: ExtensionAPI) {
             pi.sendMessage(message, awaitingInitialPrompt ? { ...options, triggerTurn: false } : options),
           { includeFollowUps }
         );
-  const coordinator = new CoordinatorRuntime({ backends: configuredSubagentBackends(runtimeEnv) });
+  const coordinator = new CoordinatorRuntime({
+    backends: configuredSubagentBackends(
+      subagentSetupEnabled(runtimeEnv) ? await devSubagentEnvironment(runtimeEnv, config) : runtimeEnv
+    )
+  });
   const watchStore = new WatchProgramStore(workspaceRoot);
   const experimentStore = new ExperimentProgramStore(workspaceRoot);
   const virtualAgentStore = new VirtualAgentStore(workspaceRoot);

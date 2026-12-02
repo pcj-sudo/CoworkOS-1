@@ -10,6 +10,7 @@ module.exports = {
   directories: { output: ".tmp/release" },
   extraMetadata: {
     main: "desktop/main.cjs",
+    atriaSubagentSetup: /-collab\./.test(require("./package.json").version),
     atriaBundledComponents: bundleComponents,
     atriaBundledPptist: componentMode !== "base",
     atriaAutoInstallComponents: componentMode === "light"

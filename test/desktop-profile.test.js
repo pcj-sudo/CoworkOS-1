@@ -18,6 +18,7 @@ test("source, Finder development and release apps share one user home and instan
   });
   assert.deepEqual(source, finder);
   assert.equal(source.name, "CoworkOS Dev");
+  assert.equal(source.subagentSetup, true);
   assert.equal(source.userData, join(homedir(), ".atria"));
   assert.equal(source.canMigrateLegacy, true);
   assert.equal(source.legacyUserData, "/profiles/Atria Dev");
@@ -28,12 +29,27 @@ test("source, Finder development and release apps share one user home and instan
     env: { COWORK_DESKTOP_SOURCE_ROOT: "/checkout" }
   });
   assert.equal(release.name, "CoworkOS");
+  assert.equal(release.subagentSetup, false);
   assert.equal(source.encryptionName, release.encryptionName);
   assert.equal(release.encryptionName, "Atria");
   assert.equal(release.userData, source.userData);
   assert.equal(release.canMigrateLegacy, true);
   assert.equal(release.legacyUserData, "/profiles/Atria");
   assert.equal(release.appRoot, "/release");
+});
+
+test("a packaged collaborator preview enables setup while retaining the installed app identity", () => {
+  const profile = desktopProfile({
+    isPackaged: true,
+    appRoot: "/installed",
+    appData: "/profiles",
+    metadata: { atriaSubagentSetup: true },
+    env: { COWORK_DESKTOP_SOURCE_ROOT: "/unrelated-checkout" }
+  });
+  assert.equal(profile.subagentSetup, true);
+  assert.equal(profile.development, false);
+  assert.equal(profile.name, "CoworkOS");
+  assert.equal(profile.appRoot, "/installed");
 });
 
 test("ATRIA_HOME moves release and development together, while explicit desktop test data wins", () => {

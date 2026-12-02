@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import type { Readable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { signalProcessGroup } from "./process-group.js";
 import { ForegroundCommandOutput, type ForegroundOutputReceipt } from "./foreground-command-output.js";
@@ -14,6 +14,8 @@ export interface ForegroundCommandOptions {
   /** Full raw stdout/stderr logs, each bounded by maxOutputBytes. */
   outputLogDirectory?: string;
   signal?: AbortSignal;
+  env?: NodeJS.ProcessEnv;
+  stdinText?: string;
 }
 
 export type ForegroundCommandResult = ForegroundOutputReceipt;
@@ -36,11 +38,25 @@ export async function executeForegroundCommand(
           process.execPath,
           [
             fileURLToPath(new URL("./foreground-command-host.js", import.meta.url)),
-            JSON.stringify({ command, args, cwd: options.cwd, shell: options.shell })
+            JSON.stringify({
+              command,
+              args,
+              cwd: options.cwd,
+              shell: options.shell,
+              pipeInput: options.stdinText !== undefined
+            })
           ],
-          { cwd: options.cwd, detached: true, stdio: ["pipe", "pipe", "pipe", "pipe"] }
+          {
+            cwd: options.cwd,
+            env: options.env,
+            detached: true,
+            stdio:
+              options.stdinText === undefined
+                ? ["pipe", "pipe", "pipe", "pipe"]
+                : ["pipe", "pipe", "pipe", "pipe", "pipe"]
+          }
         )
-      : spawn(command, args, { cwd: options.cwd, shell: options.shell, stdio: "pipe" });
+      : spawn(command, args, { cwd: options.cwd, env: options.env, shell: options.shell, stdio: "pipe" });
   } catch (error) {
     await output.close();
     throw Object.assign(error as Error, output.receipt());
@@ -81,6 +97,11 @@ export async function executeForegroundCommand(
     failure ??= error;
     stop();
   };
+  if (options.stdinText !== undefined) {
+    const input = (grouped ? child.stdio[4] : child.stdin) as Writable | null;
+    input?.on("error", outputFailure);
+    input?.end(options.stdinText);
+  }
   const readers = [
     output.consume("stdout", child.stdout, outputFailure),
     output.consume("stderr", child.stderr, outputFailure)

@@ -3,7 +3,10 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { HermesBackend } from "../dist/src/runtime/subagent-backends/hermes.js";
-import { configuredSubagentBackends } from "../dist/src/runtime/subagent-backends/configured.js";
+import {
+  configuredSubagentBackends,
+  subagentBackendStatuses
+} from "../dist/src/runtime/subagent-backends/configured.js";
 
 async function fixture(t, handle, options = {}) {
   const requests = [];
@@ -163,11 +166,13 @@ test("readiness checks authenticate and unsupported inputs fail before native su
   assert.equal(f.requests.length, 1);
 });
 
-test("Hermes configuration is explicit and never imports native credentials automatically", () => {
+test("Hermes configuration is explicit and a malformed entry does not break backend discovery", async () => {
   assert.deepEqual(configuredSubagentBackends({}), []);
-  assert.throws(
-    () => configuredSubagentBackends({ COWORK_HERMES_URL: "http://127.0.0.1:8642" }),
-    /key is required/
+  const invalid = { COWORK_HERMES_URL: "http://127.0.0.1:8642" };
+  assert.deepEqual(configuredSubagentBackends(invalid), []);
+  assert.equal(
+    (await subagentBackendStatuses(true, invalid)).find(({ id }) => id === "hermes").state,
+    "unavailable"
   );
   const [backend] = configuredSubagentBackends({
     COWORK_HERMES_URL: "http://127.0.0.1:8642",

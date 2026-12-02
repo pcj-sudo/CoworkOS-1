@@ -79,8 +79,11 @@ test("Hermes team type and live native tools survive result delivery and page re
     await expect(usage).toHaveCount(1);
     await expect(usage.locator(".agent-type-mark")).toHaveText("H");
     await usage.screenshot({ path: test.info().outputPath("hermes-usage-row.png") });
-    const chip = page.locator(".member-chip").filter({ hasText: "Hermes" });
-    await expect(chip).toHaveCount(1);
+    const types = page.getByRole("list", { name: "子智能体类型" });
+    await expect(types.locator('[data-backend-id="hermes"] .team-backend-state')).toHaveText("可用");
+    const members = page.getByRole("group", { name: "会话成员" });
+    const chip = members.locator(".member-chip").filter({ hasText: "Hermes" });
+    await expect(chip.locator("small")).toHaveText("工作中");
     await expect(chip.locator(".agent-backend-icon")).toHaveText("H");
     await expect(page.locator(".galaxy-star-satellite .star-backend")).toHaveText("HHermes");
     await expect(page.locator(".galaxy-star-satellite .star-backend")).toHaveCSS("color", "rgb(89, 97, 109)");

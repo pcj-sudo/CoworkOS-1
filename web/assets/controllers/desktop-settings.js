@@ -81,12 +81,13 @@ export function installDesktopSettings({ showToast, onSaved, overview }) {
   let managed = false;
   let openRevision = 0;
   let dirty = false;
+  let afterModelSave;
   const setBusy = (value) => {
     busy = value;
     for (const input of form.querySelectorAll("input, select")) input.disabled = busy || !loaded || managed;
     submitButton.disabled = busy || !loaded || managed;
     activateButton.disabled = busy || !loaded || managed;
-    picker.disabled = busy || !loaded || managed;
+    picker.disabled = busy || !loaded || managed || addForSubagent;
     testButton.disabled = busy || !loaded;
     testButton.textContent = loading ? ui("载入中…") : busy ? ui("请稍候…") : ui("测试连接");
   };
@@ -123,7 +124,8 @@ export function installDesktopSettings({ showToast, onSaved, overview }) {
       ? ui("当前连接由启动环境管理，请在启动配置中修改。")
       : "";
     panel.querySelector("[data-model-result]").textContent = ui("测试连接会消耗模型额度。");
-    activateButton.hidden = managed || !snapshot.activeProfileId || selectedId === snapshot.activeProfileId;
+    activateButton.hidden =
+      managed || !snapshot.activeProfileId || selectedId === snapshot.activeProfileId || addForSubagent;
     setBusy(false);
   };
   picker.addEventListener("change", () => {
@@ -131,10 +133,13 @@ export function installDesktopSettings({ showToast, onSaved, overview }) {
     selectedId = picker.value;
     fill(drafts.get(selectedId) || snapshot.profiles?.find((p) => p.id === selectedId) || {});
   });
-  const open = async () => {
+  let addForSubagent = false;
+  const open = async ({ afterSave, addProfile = false } = {}) => {
     // Reopening a pending operation keeps the same locked form and result target.
     if (!dialog.open()) return;
     if (busy || dirty || loading) return;
+    afterModelSave = afterSave;
+    addForSubagent = addProfile;
     const revision = ++openRevision;
     loading = true;
     loaded = false;
@@ -145,8 +150,8 @@ export function installDesktopSettings({ showToast, onSaved, overview }) {
       if (revision !== openRevision || busy) return;
       snapshot = value;
       drafts.clear();
-      selectedId = value.activeProfileId || "";
       managed = value.managedByEnvironment === true;
+      selectedId = addProfile && !managed ? "" : value.activeProfileId || "";
       picker.replaceChildren();
       for (const profile of value.profiles || []) {
         const option = document.createElement("option");
@@ -164,7 +169,7 @@ export function installDesktopSettings({ showToast, onSaved, overview }) {
         ? ui`当前启用：${active.name} · ${value.model}`
         : ui("尚未启用模型连接");
       loaded = true;
-      fill(managed ? value : active || value);
+      fill(managed ? value : addProfile ? {} : active || value);
     } catch (error) {
       panel.querySelector("[data-model-error]").textContent = errorMessage(error);
       panel.querySelector("[data-model-result]").textContent = ui("请返回设置后重新进入，重试读取连接。");
@@ -234,13 +239,15 @@ export function installDesktopSettings({ showToast, onSaved, overview }) {
       ? ui("正在保存连接和草稿；如 macOS 弹出钥匙串授权，请先处理系统提示。完成后将刷新本地服务…")
       : ui("正在保存模型连接…");
     try {
-      await save(input);
+      const result = await save(input);
       form.elements.apiKey.value = "";
       dirty = false;
       drafts.clear();
       dialog.close();
       showToast(input.activate ? ui("模型连接已保存并启用") : ui("模型连接已保存，当前启用项未改变"));
       onSaved?.();
+      afterModelSave?.(input.profileId || result?.profiles?.at(-1)?.id);
+      afterModelSave = undefined;
     } catch (error) {
       dirty = true;
       panel.querySelector("[data-model-error]").textContent = errorMessage(error);

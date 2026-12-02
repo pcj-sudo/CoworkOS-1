@@ -54,6 +54,8 @@ import type { createModelSettings } from "./model-settings.js";
 import type { createDashboardRunService, RunServicePorts } from "./run-service.js";
 import type { createWorkspaceDirectory } from "./workspace-directory.js";
 import { normalizeReasoningEffort } from "../runtime/runtime-settings.js";
+import type { createSubagentSetup } from "./subagent-setup.js";
+import { validSubagentProfileId } from "../runtime/subagent-backends/dev-settings.js";
 
 type WorkspaceDirectory = ReturnType<typeof createWorkspaceDirectory>;
 type RunService = ReturnType<typeof createDashboardRunService>;
@@ -74,6 +76,7 @@ export interface DashboardRoutePorts {
   webSearchSettings: ReturnType<typeof createWebSearchSettings>;
   scienceSettings: ReturnType<typeof createScienceSettings>;
   modelSettings: ReturnType<typeof createModelSettings>;
+  subagentSetup: ReturnType<typeof createSubagentSetup>;
   tabStorePath: string;
   workspaceRoot(): string;
   globalTaskPayload: WorkspaceDirectory["globalTaskPayload"];
@@ -434,6 +437,25 @@ export function createDashboardHandler(
       }
       if (url.pathname === "/api/model-settings/test" && request.method === "POST") {
         sendJson(response, 200, await ports.modelSettings.test(await readJsonBody(request)));
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/subagent-backends") {
+        sendJson(response, 200, await ports.subagentSetup.status());
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/subagent-backends/claude-code") {
+        const { action, profileId } = await readJsonBody(request, 1024);
+        if (action !== "install" && action !== "reuse" && action !== "native" && action !== "disable")
+          throw new HttpError(400, "无效的 Claude Code 配置操作。");
+        if (profileId !== undefined && (action !== "reuse" || !validSubagentProfileId(profileId)))
+          throw new HttpError(400, "无效的子智能体模型连接。");
+        sendJson(response, 200, await ports.subagentSetup.change(action, profileId));
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/subagent-backends/hermes") {
+        const { action } = await readJsonBody(request, 1024);
+        if (action !== "install") throw new HttpError(400, "无效的 Hermes 配置操作。");
+        sendJson(response, 200, await ports.subagentSetup.change("install-hermes"));
         return;
       }
       if (url.pathname === "/api/model-settings") {

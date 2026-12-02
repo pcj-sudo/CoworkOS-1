@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { writeSync } from "node:fs";
+import { Socket } from "node:net";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { signalProcessGroup } from "./process-group.js";
@@ -12,6 +13,7 @@ function runCommandHost(): void {
     args: string[];
     cwd: string;
     shell: boolean;
+    pipeInput?: boolean;
   };
   let stopping = false;
   const signalGroup = (signal: NodeJS.Signals): void => {
@@ -39,6 +41,13 @@ function runCommandHost(): void {
     // pipe. Ordinary descendants inherit this host's process group instead.
     stdio: ["pipe", "inherit", "inherit"]
   });
+  if (options.pipeInput) {
+    // fd 4 carries the prompt. The separate owner pipe stays open after prompt EOF.
+    const input = new Socket({ fd: 4, readable: true, writable: false });
+    input.on("error", stop);
+    child.stdin?.on("error", () => input.destroy());
+    if (child.stdin) input.pipe(child.stdin);
+  }
   let failedToStart = false;
   child.on("error", (error) => {
     failedToStart = true;

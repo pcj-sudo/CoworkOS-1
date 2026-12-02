@@ -391,8 +391,12 @@ App/Web 界面语言由 [轻量文案模块](../web/assets/ui/language.js)、[�
 
 [Hermes 适配器](../src/runtime/subagent-backends/hermes.ts) 通过原生 Runs API 执行，[配置装配](../src/runtime/subagent-backends/configured.ts) 由 Pi 入口调用；[安装与限制](hermes-subagent.md)、[协议回归](../test/hermes-backend.test.js) 和 [真实运行时回归](../test/hermes-native.test.js) 分别维护。
 
+[Codex 和 Claude Code 适配器](../src/runtime/subagent-backends/native-cli.ts) 用[前台命令宿主](../src/tools/foreground-command.ts)执行原生 CLI。配置装配提供 Main 可用性发现和 [Dashboard 状态 API](product-api.md)，[智能体团队](../web/assets/controllers/subagent-settings.js) 展示本机状态。[运行和回传](../test/native-cli-backend.test.js)及[状态刷新、引导与委派](../e2e/subagent-backends.spec.js)覆盖正常入口。
+
+Dev 的 [Claude Code 接入服务](../src/dashboard/subagent-setup.ts) 调用[官方 CLI 安装器](../src/runtime/subagent-backends/claude-install.ts)与[连接验证和切换](../src/runtime/subagent-backends/claude-setup.ts)。状态查询和新的 Main 读取同一份启用偏好，独立模型使用模型连接 ID。转发按委派生成临时凭据并绑定所选模型。规则见[接入说明](subagent-backends.md#reuse-the-dev-model-connection-for-claude-code)，HTTP 授权、流式回传和重定向行为由[模型转发测试](../test/claude-model-relay.test.js)验证。
+
 原生可观测性通过 [Hermes 事件订阅](../src/runtime/subagent-backends/hermes-events.ts)、Backend 可选 observation 回调、[进度快照](../src/runtime/progress.ts) 与 [轨迹折叠](../src/runtime/agent-trajectory.ts) 复用现有事件链路；[成员类型展示](../web/assets/agent-backend.js) 供成员列表、星图和详情共用。验证 [事件退化与清理](../test/hermes-events.test.js)、[成员与轨迹](../test/agent-room.test.js) 和 [浏览器运行/刷新](../e2e/hermes-observability.spec.js)。
 
 智能体用量行同样复用成员类型展示；[用量聚合](../src/runtime/run-statistics.ts) 从委派队列保留当前及历史成员的 Backend 元数据，[概览](../web/assets/run-overview.js) 兼容旧宿主缺字段的情况。验证 [类型持久化和未知用量](../test/run-statistics.test.js) 与上述浏览器用量行点击/刷新链路。
 
-桌面可按用户数据目录中的 `hermes-runtime.json` 启停独立安装的本机 Hermes；进程所有权、API 就绪与连接注入归 [桌面生命周期](../desktop/hermes-runtime.cjs)，不扩展 Backend 最小合同。验证 [启停与失败清理](../test/desktop-hermes-runtime.test.js) 和 [后端连接环境](../test/desktop-backend.test.js)。
+桌面按用户数据目录中的 `hermes-runtime.json` 启停本机 Hermes。Dev 和合作者预览版的右栏引导由 [桌面能力](../desktop/profile.cjs) 启用，调用 [Hermes 安装器](../src/runtime/subagent-backends/hermes-install.ts) 和 [桌面接入服务](../desktop/subagent-setup.cjs) 完成安装、独立模型测试和保存。进程所有权、API 就绪与连接注入由 [桌面生命周期](../desktop/hermes-runtime.cjs) 管理。验证 [连接切换、启停与失败清理](../test/desktop-hermes-runtime.test.js) 和 [后端连接环境](../test/desktop-backend.test.js)。

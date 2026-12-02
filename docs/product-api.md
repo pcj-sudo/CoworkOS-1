@@ -62,6 +62,9 @@ This explicitly authorized independent lossy copy remains available alongside sa
 ```text
 GET  /api/models
 GET  /api/model-settings
+GET  /api/subagent-backends
+POST /api/subagent-backends/claude-code
+POST /api/subagent-backends/hermes
 POST /api/model-settings
 POST /api/model-settings/test
 GET  /api/web-search-settings
@@ -579,6 +582,9 @@ Application tools return operations for the platform to commit through revision 
 - `POST /api/tasks/:taskId/action` 的 cancel 通过 Run 服务终止对应 Pi 进程组、取消未完成委派并等待输出落盘，再返回。其他任务和后续运行不受影响。Detail 的 `runtime.stopping` 为停止中的 optional 标志。
 - Web 的 `GET /api/model-settings` 返回当前连接状态以及 `activeProfileId`、`visionProfileId`、`profiles`（`id`、`name`、`active`、`vision`、`configured` 和非密钥参数），不返回明文或加密密钥。POST 接受 `baseUrl`、`model`、`apiKey`、`api`、`supportsImages`、`contextWindow`（上下文容量，默认 256000 token，正的安全整数）、推理/输出参数，新增 `profileId`、`profileName`、`activate` 和 `vision`；`profileId: ""` 新建，非空编辑指定组，省略则兼容原单组调用、修改当前组。`activate: true` 保存并启用；首组自动启用。`vision: true` 将图像配置用于 `read_image` 的纯文本模型兜底，保存为 `modelConnections.visionId`；`vision: false` 只在该组当前承担此用途时取消，不切换聊天连接。空密钥只保留指定组原密钥，新组必须提供密钥。测试接口按 `profileId` 查找该组密钥，不修改当前启用项。环境管理的连接和运行中的任务拒绝保存。配置列表使用 `modelConnections.version: 1`，首次写入前保留 `.before-model-profiles` 备份，配置与备份权限为 0600。桌面使用相同 DTO 的加密 IPC 设置，全部加密密钥和启用项原子写入一个文件。
 - `GET /api/models` 新增 `connectionProfileId`，配置切换后前端清除旧服务的会话模型选择；已有会话历史保留，后续请求使用新启用的模型配置。
+- `GET /api/subagent-backends` 返回 `{ backends: [{ id, name, state, connection? }], claudeSetup?, hermesSetup?, modelProfiles? }`。`state` 为 `ready`、`not-configured`、`not-installed`、`sign-in-required` 或 `unavailable`。Claude Code 跟随主智能体时返回 `connection: "cowork-model"`，指定模型时返回 `"model-profile"`。Dev 还返回引导的安装状态、连接模式、所选 `profileId`、当前操作和仅含 `id`、`name`、`model` 的模型连接列表。状态检查无需推理。
+- Dev 的 `POST /api/subagent-backends/claude-code` 接受 `{ action, profileId? }`。`install` 安装官方 CLI，`reuse` 测试后保存所选模型连接（省略 `profileId` 时跟随主智能体），`native` 切回 CLI 原生认证，`disable` 停用委派。返回最新状态。
+- Dev 的 `POST /api/subagent-backends/hermes` 接受 `{ action: "install" }`，用本机 `uv` 安装 Hermes 并返回最新状态。桌面通过可信 IPC 执行两者的连接测试与启停。IPC 接受 `{ id, action, profileId? }`，可从加密存储读取所选模型连接的凭据。
 - 本地附件通过下方 [Local input uploads](#local-input-uploads) 的上传、预览与引用接口读取；现有文本草稿附件的限制不代表上传接口的文件能力。Run prompt 通过 stdin 传给 Pi，服务边界仍拒绝 NUL 和超限消息。
 - interject 的 Inbox 投递不变；响应增加 `messageId`，事件保存完整消息用于跨 Run 的对话投影。`steer` 在界面显示为补充指令；`followUp` 排队时显示等待状态，消费后按新请求分组，保留前一请求的最终回复。
 - `GET /api/tasks/:taskId/resources/:resourceId/review` 返回最近已保存操作的 `revision`、`baseRevision`、`eventId`、前后文本及摘要；无可还原历史时 `available=false`。可选 Adapter `reviewContent` 提供领域投影，Blender 展示对象变换、基础材质、参数、相机和源码。

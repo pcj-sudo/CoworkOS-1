@@ -1,4 +1,20 @@
 /** Minimal native-agent boundary. Only id, name and run are required. */
+export const PI_SUBAGENT_BACKEND = {
+  id: "pi",
+  name: "CoworkOS Pi",
+  description: "Internal tools and delegated application capabilities",
+  tags: [] as string[]
+};
+
+export type AgentBackendState =
+  "ready" | "not-configured" | "not-installed" | "sign-in-required" | "unavailable";
+
+export interface AgentBackendCheck {
+  ready: boolean;
+  reason?: "sign-in-required";
+  message?: string;
+}
+
 export interface AgentTask {
   // REQUIRED. Coordinator supplies a unique delegation ID.
   callId: string;
@@ -80,6 +96,16 @@ export interface AgentBackend {
   description?: string;
   // Simple labels such as code.edit or web.research. Missing != proven unsupported.
   tags?: string[];
+  // Local runtimes may opt in to starting in the Task's execution directory.
+  usesTaskDirectory?: boolean;
   // OPTIONAL readiness check; no check() required for a working backend.
-  check?(): Promise<{ ready: boolean; message?: string }>;
+  check?(): Promise<AgentBackendCheck>;
+}
+
+export async function checkSubagentBackend(backend: AgentBackend): Promise<AgentBackendCheck> {
+  try {
+    return backend.check ? await backend.check() : { ready: true };
+  } catch {
+    return { ready: false };
+  }
 }

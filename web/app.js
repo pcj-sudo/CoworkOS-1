@@ -28,6 +28,7 @@ import { createMenu } from "./assets/ui/menu.js";
 import { createModal } from "./assets/ui/modal.js";
 import { createVisiblePoll } from "./assets/ui/visible-poll.js";
 import { installDesktopSettings } from "./assets/controllers/desktop-settings.js";
+import { installSubagentSettings } from "./assets/controllers/subagent-settings.js";
 import { installComponentSettings } from "./assets/controllers/component-settings.js";
 import { installScienceSettings } from "./assets/controllers/science-settings.js";
 import { installUserMemorySettings } from "./assets/controllers/user-memory-settings.js";
@@ -2459,8 +2460,18 @@ const modelSettings = installDesktopSettings({
     state.modelByTask.clear();
     state.model = null;
     void loadModels().then(() => refresh());
+    void subagentSettings.refresh();
   }
 });
 $("#model-setup-button").addEventListener("click", () => void modelSettings.open());
+const subagentSettings = installSubagentSettings({
+  request: api,
+  openModelSettings: modelSettings.open,
+  showTeam: () => {
+    document.body.classList.remove("output-collapsed");
+    renderAgentRoom();
+    renderRightPanel();
+  }
+});
 installScienceSettings({ overview: settingsOverview, showToast });
 installUserMemorySettings({ overview: settingsOverview, showToast });

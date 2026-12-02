@@ -41,7 +41,12 @@ import { readRunMetrics } from "./experiment-metrics.js";
 import type { ExperimentRunStatus } from "../domain/experiment.js";
 import type { VisionModelConfig } from "../tools/vision-model.js";
 import { subagentRecoverySummary } from "./subagent-recovery-summary.js";
-import type { AgentBackend, AgentResult as NativeAgentResult } from "./subagent-backend.js";
+import {
+  checkSubagentBackend,
+  PI_SUBAGENT_BACKEND,
+  type AgentBackend,
+  type AgentResult as NativeAgentResult
+} from "./subagent-backend.js";
 import { runNativeBackend, saveBackendRecord } from "./subagent-backend-runner.js";
 import { subagentCallStatuses, type SubagentCallStatus } from "./subagent-call-status.js";
 
@@ -286,12 +291,7 @@ export class CoordinatorRuntime {
 
   listBackends() {
     return [
-      {
-        id: "pi",
-        name: "CoworkOS Pi",
-        description: "Internal tools and delegated application capabilities",
-        tags: [] as string[]
-      },
+      { ...PI_SUBAGENT_BACKEND },
       ...[...this.backends.values()].map(({ id, name, description, tags }) => ({
         id,
         name,
@@ -299,6 +299,16 @@ export class CoordinatorRuntime {
         tags: tags ?? []
       }))
     ];
+  }
+
+  async discoverBackends() {
+    const ready = new Set([PI_SUBAGENT_BACKEND.id]);
+    await Promise.all(
+      [...this.backends.values()].map(async (backend) => {
+        if ((await checkSubagentBackend(backend)).ready) ready.add(backend.id);
+      })
+    );
+    return this.listBackends().filter((backend) => ready.has(backend.id));
   }
 
   private readonly activeSubagents = new Map<string, { session: PiSession; cancelRequested: boolean }>();
@@ -841,7 +851,13 @@ export class CoordinatorRuntime {
         );
         backendResult = await runNativeBackend({
           backend,
-          task: { callId, task: input.task },
+          task: {
+            callId,
+            task: input.task,
+            ...(backend?.usesTaskDirectory
+              ? { workingDirectory: input.projectDirectory ?? workingDirectory }
+              : {})
+          },
           interrupted: Boolean(input.resume || leased.attempts > 1),
           referencePath: join(runPath, "agents", "subagents", input.agentId, "native-reference.json"),
           resultPath: join(input.workspaceRoot, input.taskId, diagnostics.resultPath),

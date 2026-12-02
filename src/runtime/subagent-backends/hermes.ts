@@ -24,10 +24,12 @@ function object(value: unknown): JsonObject {
   return value as JsonObject;
 }
 
+export const hermesIdentity = { id: "hermes", name: "Hermes Agent" };
+
 /** Runs the independently installed Hermes agent and its native tools over its Runs API. */
 export class HermesBackend implements AgentBackend {
-  readonly id = "hermes";
-  readonly name = "Hermes Agent";
+  readonly id = hermesIdentity.id;
+  readonly name = hermesIdentity.name;
   readonly description =
     "Independent Hermes runtime with its configured native tools, skills and memory. Returns a native report; no CoworkOS application grants, messaging, cancellation or automatic recovery.";
   readonly tags = ["native-tools", "skills", "general"];

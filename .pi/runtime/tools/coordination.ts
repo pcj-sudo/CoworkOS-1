@@ -34,10 +34,10 @@ export function registerCoordinationTools(pi: ExtensionAPI, context: CoworkToolC
     name: "list_subagent_backends",
     label: "List Subagent Backends",
     description:
-      "Discover configured native agent backends before selecting backendId in call_subagent. External agents use their own tools and credentials; progress, interaction and cancellation are optional.",
+      "Discover ready agent backends before selecting backendId in call_subagent. External agents use their own tools and credentials; progress, interaction and cancellation are optional.",
     parameters: Type.Object({}),
     async execute(): Promise<RuntimeToolResult> {
-      const backends = context.coordinator.listBackends();
+      const backends = await context.coordinator.discoverBackends();
       return { content: [{ type: "text", text: JSON.stringify(backends) }], details: { backends } };
     }
   });

@@ -2,11 +2,12 @@ const path = require("node:path");
 const { atriaHome } = require("../scripts/data-home.cjs");
 
 /** Resolve identity before Chromium's profile and the single-instance lock are initialized. */
-function desktopProfile({ isPackaged, appRoot, appData, env = process.env }) {
+function desktopProfile({ isPackaged, appRoot, appData, metadata = {}, env = process.env }) {
   const development = !isPackaged || env.COWORK_DESKTOP_DEV === "1";
   const name = development ? "CoworkOS Dev" : "CoworkOS";
   return {
     development,
+    subagentSetup: development || metadata.atriaSubagentSetup === true,
     name,
     encryptionName: "Atria",
     canMigrateLegacy: !env.ATRIA_HOME && !env.COWORK_DESKTOP_DATA,

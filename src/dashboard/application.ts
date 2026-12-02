@@ -55,6 +55,7 @@ import { conversationMessages } from "../runtime/conversation-view.js";
 import { projectCodexConversation } from "../runtime/session-import/codex-conversation-view.js";
 import { MainRequestStore, mainRequestPath } from "../storage/main-request-store.js";
 import { CoordinatorRuntime } from "../runtime/coordinator-runtime.js";
+import { createSubagentSetup } from "./subagent-setup.js";
 import { listJobs } from "../tools/jobs.js";
 import { HumanRequestStore } from "../runtime/human.js";
 import { readSubagentProgress } from "../runtime/progress.js";
@@ -661,6 +662,15 @@ export function createDashboardApplication(
     directory: workspaces,
     withIdleProjectTasks: runs.withIdleProjectTasks
   });
+  const subagentSetup = createSubagentSetup(
+    () => ({
+      ...process.env,
+      COWORK_API_BASE: runtimeValue("COWORK_API_BASE"),
+      COWORK_API_KEY: runtimeValue("COWORK_API_KEY"),
+      COWORK_MODEL: runtimeValue("COWORK_MODEL")
+    }),
+    runtimeConfig
+  );
   const routes: DashboardRoutePorts = {
     sessionImportUpgrade,
     taskCreation,
@@ -685,6 +695,7 @@ export function createDashboardApplication(
     webSearchSettings: createWebSearchSettings(projectRoot, runtimeConfig, () => activeRuns.size > 0),
     scienceSettings: createScienceSettings(projectRoot, runtimeConfig),
     modelSettings: createModelSettings(projectRoot, runtimeConfig, () => activeRuns.size > 0),
+    subagentSetup,
     globalTaskPayload,
     locateTask,
     locateResource,
@@ -791,6 +802,7 @@ export function createDashboardApplication(
         runs.stop(),
         blenderInstaller.stop(),
         components.stop(),
+        subagentSetup.stop(),
         routes.scienceSettings.stop()
       ]);
       await mcpSupervisor.stopAll();
