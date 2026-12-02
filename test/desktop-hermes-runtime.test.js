@@ -80,10 +80,8 @@ test(
   "startup timeout tears down a process whose API never becomes ready",
   { skip: process.platform === "win32" },
   async (t) => {
-    const f = await fixture(
-      t,
-      "require('node:fs').writeFileSync('pid', String(process.pid)); setInterval(()=>{}, 1000);\n"
-    );
+    const f = await fixture(t, "");
+    await writeFile(f.executable, "#!/bin/sh\nprintf '%s\\n' \"$$\" > pid\nexec /bin/sleep 30\n");
     await assert.rejects(startManagedHermes(f.paths, f.source, { timeoutMs: 500 }), /启动超时/);
     const pid = Number(await readFile(join(f.root, "pid"), "utf8"));
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
