@@ -154,7 +154,7 @@ test("paginated compressed lineage imports inherited prefix with exact archival 
   assert.deepEqual(await readFile(childSource.sourcePath), childSource.bytes);
 });
 
-test("default HTTP import supports a full inherited history above the single-file limit without truncating archives", async (t) => {
+test("default HTTP import preserves a large inherited history outside the effective checkpoint", async (t) => {
   const f = await fixture(t);
   const title = "共享历史预算回归";
   const padding = "x".repeat(9 * 1024 * 1024);
@@ -227,6 +227,43 @@ test("default HTTP import supports a full inherited history above the single-fil
     (await f.call("/api/tasks")).payload.tasks.filter((task) => task.kind !== "workspace").length,
     1
   );
+});
+
+test("large import report details page through full canonical records without duplicating them", async (t) => {
+  const f = await fixture(t);
+  const padding = "x".repeat(5 * 1024 * 1024);
+  const rollout = await f.put(
+    child,
+    [
+      f.meta(0, child, { title: "Paged report" }),
+      message(1, "FIRST-PAGE:" + padding),
+      message(2, "SECOND-PAGE:" + padding)
+    ],
+    true
+  );
+  f.selectCurrent(rollout.sourcePath);
+  const discovery = await f.call("/api/session-import/discover");
+  const selected = discovery.payload.sessions.find((session) => session.threadId === thread);
+  assert.ok(selected);
+  const preview = await f.preview(selected.sourceId);
+  assert.equal(preview.status, 200);
+  const prepared = await f.prepare(preview.payload);
+  assert.equal(prepared.status, 200);
+  const prefix = `/api/session-import/${prepared.payload.importId}`;
+  const commit = await f.call(prefix + "/commit", {});
+  assert.equal(commit.payload.state, "committed");
+  const report = await f.call(prefix + "/report");
+  const first = await f.call(prefix + "/detail");
+  assert.equal(first.status, 200);
+  assert.ok(first.payload.nextOffset > 0);
+  const second = await f.call(prefix + "/detail?offset=" + first.payload.nextOffset);
+  assert.equal(second.status, 200);
+  assert.equal(second.payload.nextOffset, undefined);
+  const records = [...first.payload.records, ...second.payload.records];
+  assert.equal(records.length, report.payload.recordCount);
+  assert.equal(new Set(records.map((record) => record.id)).size, records.length);
+  assert.ok(first.payload.records.some((record) => JSON.stringify(record).includes("FIRST-PAGE:")));
+  assert.ok(second.payload.records.some((record) => JSON.stringify(record).includes("SECOND-PAGE:")));
 });
 
 test("paginated import refuses parent mutation after preview and leaves no published Task", async (t) => {

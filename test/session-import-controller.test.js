@@ -124,6 +124,49 @@ test("opening discovers automatically; filter and checkboxes require no source p
   assert.equal(f.calls.length, 2);
 });
 
+test("large reports fetch the next page on demand and expand record bodies separately", async (t) => {
+  const protocol = importRequest(() => [sessions[0]]);
+  const f = fixture(t, async (path, body) => {
+    if (path.endsWith("/report")) return { recordCount: 2, journal: { state: "committed" } };
+    if (path.endsWith("/detail"))
+      return { records: [{ id: "first", kind: "message", raw: { text: "FIRST BODY" } }], nextOffset: 1 };
+    if (path.endsWith("/detail?offset=1"))
+      return { records: [{ id: "second", kind: "message", raw: { text: "SECOND BODY" } }] };
+    return protocol(path, body);
+  });
+  f.controller.open();
+  await settle();
+  f.select(0);
+  f.$("[data-import-start]").click();
+  await settle();
+  [...f.$("[data-import-list]").querySelectorAll("button")]
+    .find((button) => button.textContent === "质量报告")
+    .click();
+  await settle();
+  const target = f.$("[data-import-report]");
+  const history = target.querySelectorAll("details")[1];
+  history.open = true;
+  history.dispatchEvent(new f.window.Event("toggle"));
+  await settle();
+  const cards = () => [...history.children].filter((child) => child.localName === "details");
+  assert.deepEqual(
+    cards().map((card) => card.querySelector("summary").textContent),
+    ["first · message"]
+  );
+  assert.equal(history.querySelector("pre"), null);
+  history.querySelector("button").click();
+  await settle();
+  assert.deepEqual(
+    cards().map((card) => card.querySelector("summary").textContent),
+    ["first · message", "second · message"]
+  );
+  assert.equal(history.querySelector("button").hidden, true);
+  const second = cards()[1];
+  second.open = true;
+  second.dispatchEvent(new f.window.Event("toggle"));
+  assert.match(second.querySelector("pre").textContent, /SECOND BODY/);
+});
+
 for (const persisted of [
   { state: "committed", taskId: "deleted" },
   { state: "missing", taskId: "deleted", error: "之前导入的会话已删除，可以重新导入" },

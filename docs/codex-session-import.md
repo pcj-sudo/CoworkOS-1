@@ -26,7 +26,7 @@
 
 `codex-pi-nt-v2` 编译器把 function/custom 工具结果数组中明确声明的内联图片块编译为真实 Pi image blocks；文本载体使用 MIME、原始字节 SHA-256、输出块和图片块索引引用，不把 base64 当普通文本重复送入模型。仅解释声明的图片数组，不猜测普通字符串或任意嵌套 JSON，也不抓取外部 URL。原始来源、规范记录与档案仍完整保留；无法取得或验证的图片明确标记，不声称已送入模型。旧 `codex-pi-nt-v1` 会话不会原地重编译或改写；需要 v2 图片表达时，通过同 Task 的导入升级生成并原子选定新 Pi revision，旧 Pi、来源档案与导入后的完整尾消息保留。升级本身不调用模型。显式压缩副本也会先验证旧冷历史前缀、recordMappings 与档案，再从已绑定的来源图片构造输入。
 
-导入服务将单文件与继承历史总量分别计限：`maxSourceBytes` 默认 32 MiB，限制每个物理来源文件；`maxLineageBytes` 默认 128 MiB，分别限制整条共享历史的原始对象累计字节、解码累计字节及展开后的解析输入。这些是服务端限制，HTTP 客户端不能自行放宽。多个合法文件累计超过 32 MiB 不应被误判为单文件超限；旧版独立文件仍受 32 MiB 限制。每个祖先的完整原始对象都归档，精确字节/ordinal 截点、来源变更与 hash 校验保持不变。达到任一总量上限仍明确拒绝，不跳过祖先或截断历史。来源档案大小也不等于模型有效上下文大小；checkpoint 归约后的上下文继续受续聊预算预检保护。
+导入服务按物理文件和共享历史分别计限。`maxSourceBytes` 默认 512 MiB，限制每个原始 JSONL 或 Zstd 文件。 `maxLineageBytes` 默认 1 GiB，分别限制整条共享历史的原始对象、解压数据和展开快照的累计体积。单条解码记录上限为 64 MiB，导入快照最多 10 万条记录。每个祖先的完整原始对象都归档，并校验 SHA-256 和精确的字节及 ordinal 截点。任何一项超过上限都会报错。续聊的模型预算按 checkpoint 归约后的有效上下文独立判断。
 
 N 表示已验证目标协议下的原生 function 历史，T 表示完整结构化转录。普通 function 调用只有满足调用配对、批次与目标能力条件才使用 N；否则整个调用片段共同使用 T。历史工具名称不会注册成当前工具。来源 system/developer 和工具定义作为历史资料，不替换当前 CoworkOS 系统指令或权限。
 
@@ -37,6 +37,12 @@ N 表示已验证目标协议下的原生 function 历史，T 表示完整结构
 ## 持久化与恢复
 
 导入准备工作在普通 Task 扫描目录之外进行。只有原生 Pi 会话通过冷打开验证、Task 元数据与来源档案已准备完成后，才发布 Task。重试使用稳定操作身份，避免重复创建。用户取消批量导入时保留此前已经提交的会话。
+
+新版会话的私有预览把原始对象按 SHA-256 保存为二进制文件，预览元数据保存来源、哈希和历史截点。原始对象与展开后的快照字节相同时，共用一份文件。提交前校验对象和快照，发布后仍可读取每个完整原始对象。旧版 Base64 预览支持由现有事务继续提交。见[归档与重启回归](../test/session-import-lineage-budget.test.js)。
+
+预览将原始文件分块复制到私有目录，逐帧解压并按行解析 JSONL。展开快照、导入计划的消息和规范记录按条写入，prepare 与 commit 分块复核来源内容。报告详情按记录分页。 [HTTP 接口](product-api.md#codex-session-imports)
+
+运行 `COWORK_TEST_CODEX_512_MIB=1 node --test --test-name-pattern='large Codex source imports' test/session-import-pi.test.js` 可验证 512 MiB 的默认入口、原始字节保真和冷重启后的实际 Pi 续聊。先执行 `npm run build:cli`。 [验收用例](../test/session-import-pi.test.js)
 
 已导入 Task 被删除后，旧操作状态返回 `missing`，界面允许再次勾选导入，不将旧成功回执计作本次成功。新的显式 prepare 在来源身份锁内分配并持久化一个后继操作和新 Task；并发点击、重试与重启复用该后继，不复活已删除的旧 Task ID，也不清空旧 journal 或来源快照。仅整个 Task 目录明确不存在才允许重建；目录仍在但档案损坏时保留原数据并报错，不以重复导入覆盖。相关回归见 [事务测试](../test/session-import-service.test.js)、[删除再导入 HTTP 链路](../test/session-reimport-http.test.js) 和 [导入窗口交互](../test/session-import-controller.test.js)。
 

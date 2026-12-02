@@ -3,7 +3,13 @@ import { readUpgradedImportManifest } from "./upgrade-imported-session.js";
 import { projectCodexToolOutput } from "./codex-tool-output.js";
 import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
-import { importHash, stableImportJson } from "../../storage/session-import-store.js";
+import {
+  importHash,
+  readPrivateJsonArray,
+  stableImportArrayHash,
+  stableImportJson
+} from "../../storage/session-import-store.js";
+import { MAX_CODEX_DERIVED_BYTES } from "./codex-import-limits.js";
 
 export type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): value is ObjectValue =>
@@ -47,7 +53,7 @@ export async function readCodexImportProvenance(input: {
   }
   const manifest =
     (await readUpgradedImportManifest(input)) ??
-    (await readArchiveJson(join(directory, "manifest.json"), 8 * 1024 * 1024));
+    (await readArchiveJson(join(directory, "manifest.json"), 32 * 1024 * 1024));
   if (
     !object(manifest) ||
     manifest.version !== 1 ||
@@ -69,19 +75,29 @@ export async function readCodexImportProvenance(input: {
     !/^[a-f0-9]{64}$/.test(cold.messagesSha256)
   )
     throw new Error("Invalid imported context provenance");
-  const prefix = stableImportJson(messages.slice(0, count));
-  if (Buffer.byteLength(prefix) > MAX_ARCHIVE_BYTES || importHash(prefix) !== cold.messagesSha256)
-    throw new Error("Invalid imported context provenance");
-  const records = await readArchiveJson(join(directory, "records.json"), MAX_ARCHIVE_BYTES);
-  if (!Array.isArray(records) || records.length > MAX_MESSAGES || !Array.isArray(compile.recordMappings))
+  const recordsPath = join(directory, "records.json");
+  const streamed = manifest.recordsFormat === "json-array-lines-v1";
+  if (streamed) {
+    if (stableImportArrayHash(messages.slice(0, count)) !== cold.messagesSha256)
+      throw new Error("Invalid imported context provenance");
+  } else {
+    const prefix = stableImportJson(messages.slice(0, count));
+    if (Buffer.byteLength(prefix) > MAX_ARCHIVE_BYTES || importHash(prefix) !== cold.messagesSha256)
+      throw new Error("Invalid imported context provenance");
+  }
+  const records = streamed
+    ? readPrivateJsonArray(recordsPath, MAX_CODEX_DERIVED_BYTES)
+    : await readArchiveJson(recordsPath, MAX_ARCHIVE_BYTES);
+  if ((!streamed && !Array.isArray(records)) || !Array.isArray(compile.recordMappings))
     throw new Error("Invalid imported context provenance");
   const byId = new Map<string, ObjectValue>();
-  for (const record of records) {
+  for await (const record of records as AsyncIterable<unknown> | unknown[]) {
     if (
       !object(record) ||
       typeof record.id !== "string" ||
       typeof record.kind !== "string" ||
       !object(record.raw) ||
+      byId.size >= MAX_MESSAGES ||
       byId.has(record.id)
     )
       throw new Error("Invalid imported context provenance");

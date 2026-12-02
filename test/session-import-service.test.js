@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createSessionImportService } from "../dist/src/runtime/session-import/import-service.js";
-import { writeColdPiSession } from "../dist/src/runtime/session-import/pi-writer.js";
+import { validateColdPiSession, writeColdPiSession } from "../dist/src/runtime/session-import/pi-writer.js";
+import { importHash, stableImportJson } from "../dist/src/storage/session-import-store.js";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 import { readMainSessionSelection } from "../dist/src/runtime/main-session-selection.js";
 
@@ -264,7 +265,34 @@ test("user-only native sessions explicitly flush and cold reopen without a synth
   });
   const cold = SessionManager.open(written.sessionFile);
   assert.deepEqual(cold.buildSessionContext().messages, messages);
+  assert.equal(written.messagesSha256, importHash(stableImportJson(messages)));
+  assert.equal(written.entriesSha256, importHash(stableImportJson(cold.getEntries())));
   assert.ok(cold.getHeader());
+});
+
+test("cold validation supports long UTF-8 lines and refuses a malformed or unfinished native tail", async (t) => {
+  const f = await fixture(t);
+  const messages = [{ role: "user", content: "🍒你好".repeat(16000), timestamp: 1 }];
+  const written = await writeColdPiSession({
+    directory: join(f.base, "native"),
+    cwd: f.base,
+    messages,
+    importId: "long-unicode",
+    manifest: {}
+  });
+  const original = await readFile(written.sessionFile, "utf8");
+  await validateColdPiSession(written.sessionFile, written);
+  await writeFile(written.sessionFile, original + "\n \t\n");
+  await validateColdPiSession(written.sessionFile, written, { allowAppend: true });
+  for (const [contents, error] of [
+    [original + "{broken\n", SyntaxError],
+    [original.replace("\n", "\n\n"), SyntaxError],
+    [original.trimEnd(), /Incomplete native Pi session/]
+  ]) {
+    await writeFile(written.sessionFile, contents);
+    await assert.rejects(validateColdPiSession(written.sessionFile, written, { allowAppend: true }), error);
+    assert.equal(await readFile(written.sessionFile, "utf8"), contents, "validator must not repair the file");
+  }
 });
 
 test("progress remains readable during commit and cancellation stops before publication", async (t) => {

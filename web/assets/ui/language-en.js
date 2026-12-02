@@ -1,5 +1,6 @@
 // Shared App/Web chrome. User content is never passed through this catalog.
 export default {
+  加载更多: "Load more",
   "之前导入的会话已删除，请刷新后重新导入":
     "The previously imported conversation was deleted. Refresh and import it again.",
   创建压缩副本: "Create compacted copy",

@@ -209,19 +209,17 @@ export function createSessionImportRoutes(ports: SessionImportRoutePorts) {
         if (request.method !== (read ? "GET" : "POST")) throw new HttpError(405, "请求方法不支持");
         // Persisted journals remain readable after restart, in the trusted current workspace only.
         const service = operations.get(importId) ?? serviceFor(ports.workspaceRoot());
+        const offset = action === "detail" ? Number(url.searchParams.get("offset") ?? 0) : 0;
+        if (!Number.isSafeInteger(offset) || offset < 0) throw new HttpError(400, "导入报告的位置无效");
         const result =
           action === "commit"
             ? await service.commit(importId)
             : action === "cancel"
               ? await service.cancel(importId)
               : action === "report"
-                ? await service.report(importId).then(({ journal, manifest, records }) => ({
-                    journal,
-                    manifest,
-                    recordCount: Array.isArray(records) ? records.length : 0
-                  }))
+                ? await service.reportSummary(importId)
                 : action === "detail"
-                  ? await service.detail(importId)
+                  ? await service.detail(importId, offset)
                   : await service.status(importId);
         sendJson(response, 200, result);
         return true;

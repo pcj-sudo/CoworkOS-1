@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
-import { lstat, opendir, realpath } from "node:fs/promises";
-import { snapshotExplicitFile } from "../../storage/session-import-store.js";
-import { parseCodexSnapshot } from "./codex-format.js";
-import { isAbsolute, relative, resolve, sep } from "node:path";
-import { decodeCodexZstd } from "./codex-zstd.js";
+import { createReadStream } from "node:fs";
+import { lstat, mkdtemp, open, opendir, readFile, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { copyExplicitFile, fingerprintExplicitFile } from "../../storage/session-import-store.js";
+import { CodexImportError, parseCodexChunks, type CodexSourceSnapshot } from "./codex-format.js";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { decodeCodexZstd, streamCodexZstd } from "./codex-zstd.js";
 
 export type CodexLineageEncoding = "jsonl" | "jsonl.zst";
 export interface CodexLineageLimits {
@@ -15,6 +17,7 @@ export interface CodexLineageLimits {
   /** Aggregate decoded bytes, including bytes excluded by ancestry cutoffs. */
   maxDecodedBytes: number;
   maxRecords: number;
+  maxLineBytes: number;
   maxDepth: number;
 }
 export interface CodexLineageInput {
@@ -67,6 +70,22 @@ export interface CodexLineageSnapshot {
   };
   revision: string;
 }
+export type CapturedLineageObject = Omit<CodexLineageObject, "raw"> & {
+  snapshotPath: string;
+  rawBytes: number;
+};
+export interface CodexDiskLineage extends Pick<CodexLineageSnapshot, "lineage" | "revision"> {
+  snapshotPath: string;
+  parsed: CodexSourceSnapshot;
+  records: CodexLineageRecord[];
+  objects: CapturedLineageObject[];
+}
+export interface CapturedRollout {
+  snapshotPath: string;
+  sha256: string;
+  bytes: number;
+  parsed?: CodexSourceSnapshot;
+}
 export class CodexLineageError extends Error {
   constructor(
     public readonly code: string,
@@ -82,6 +101,7 @@ const DEFAULTS: CodexLineageLimits = {
   maxRawBytes: 64 * 1024 * 1024,
   maxDecodedBytes: 128 * 1024 * 1024,
   maxRecords: 500_000,
+  maxLineBytes: 16 * 1024 * 1024,
   maxDepth: 64
 };
 const fail = (code: string, message: string): never => {
@@ -100,6 +120,7 @@ function limits(input?: Partial<CodexLineageLimits>): CodexLineageLimits {
     maxRawBytes: safe(input?.maxRawBytes, "maxRawBytes", DEFAULTS.maxRawBytes),
     maxDecodedBytes: safe(input?.maxDecodedBytes, "maxDecodedBytes", DEFAULTS.maxDecodedBytes),
     maxRecords: safe(input?.maxRecords, "maxRecords", DEFAULTS.maxRecords),
+    maxLineBytes: safe(input?.maxLineBytes, "maxLineBytes", DEFAULTS.maxLineBytes),
     maxDepth: safe(input?.maxDepth, "maxDepth", DEFAULTS.maxDepth)
   };
 }
@@ -140,50 +161,6 @@ function numberField(v: Record<string, unknown>, ...names: string[]): number | u
   }
   return undefined;
 }
-function parseLines(decoded: Buffer, objectIndex: number, lim: CodexLineageLimits): CodexLineageRecord[] {
-  // Share strict UTF-8, JSON-number and nesting validation with the legacy reader.
-  parseCodexSnapshot(decoded, {
-    maxBytes: lim.maxDecodedBytes,
-    maxRecords: lim.maxRecords,
-    selfContained: true
-  });
-  const out: CodexLineageRecord[] = [];
-  let start = 0;
-  let line = 0;
-  while (start < decoded.length) {
-    const nl = decoded.indexOf(10, start);
-    const end = nl < 0 ? decoded.length : nl + 1;
-    const bodyEnd = nl < 0 ? end : nl;
-    if (bodyEnd === start) {
-      start = end;
-      line++;
-      continue;
-    }
-    if (end - start > 16 * 1024 * 1024) fail("cap", "line exceeds maximum size");
-    let value: unknown;
-    try {
-      value = JSON.parse(decoded.subarray(start, bodyEnd).toString("utf8"));
-    } catch {
-      fail("invalid-json", `invalid JSON at line ${line + 1}`);
-    }
-    if (!value || typeof value !== "object" || Array.isArray(value))
-      fail("invalid-json", `JSONL line ${line + 1} is not an object`);
-    const v = value as Record<string, unknown>;
-    const ordinal = numberField(v, "ordinal", "rollout_ordinal");
-    out.push({
-      envelope: v,
-      objectIndex,
-      line: line + 1,
-      byteStart: start,
-      byteEnd: end,
-      ...(ordinal === undefined ? {} : { ordinal })
-    });
-    if (out.length > lim.maxRecords) fail("cap", "record limit exceeded");
-    start = end;
-    line++;
-  }
-  return out;
-}
 interface ByteUsage {
   raw: number;
   decoded: number;
@@ -194,8 +171,10 @@ function checkBytes(kind: string, actual: number, allowed: number): void {
 async function readObject(
   path: string,
   lim: CodexLineageLimits,
-  used: ByteUsage
-): Promise<{ raw: Buffer; decoded: Buffer; encoding: CodexLineageEncoding }> {
+  used: ByteUsage,
+  snapshotPath: string,
+  captured?: CapturedRollout
+) {
   const encoding: CodexLineageEncoding = path.endsWith(".zst") ? "jsonl.zst" : "jsonl";
   const checkRaw = (size: number) => {
     checkBytes("physical source raw limit", size, lim.maxCompressedBytes);
@@ -204,41 +183,58 @@ async function readObject(
   };
   // Check remaining budgets before allocation/I/O. The snapshot's own size and
   // identity checks also close growth/replacement races after this preflight.
-  checkRaw((await lstat(path)).size);
+  checkRaw(captured?.bytes ?? (await lstat(path)).size);
   const remainingDecoded = lim.maxDecodedBytes - used.decoded;
   if (remainingDecoded < 1)
     fail(
       "cap",
       `lineage decoded limit: actual at least ${used.decoded + 1} bytes exceeds allowed ${lim.maxDecodedBytes} bytes`
     );
-  const raw = await snapshotExplicitFile(
-    path,
-    { kind: "file", path },
-    Math.min(
-      lim.maxCompressedBytes,
-      lim.maxRawBytes - used.raw,
-      ...(encoding === "jsonl" ? [remainingDecoded] : [])
-    )
-  );
-  checkRaw(raw.length);
-  let decoded: Buffer = raw;
+  const raw = captured ?? {
+    snapshotPath,
+    ...(await copyExplicitFile(
+      path,
+      { kind: "file", path },
+      Math.min(
+        lim.maxCompressedBytes,
+        lim.maxRawBytes - used.raw,
+        ...(encoding === "jsonl" ? [remainingDecoded] : [])
+      ),
+      snapshotPath
+    ))
+  };
+  checkRaw(raw.bytes);
+  let parsed: CodexSourceSnapshot;
   try {
-    decoded = encoding === "jsonl.zst" ? decodeCodexZstd(raw, remainingDecoded) : raw;
+    parsed =
+      captured?.parsed ??
+      (await parseCodexChunks(
+        encoding === "jsonl.zst"
+          ? streamCodexZstd(raw.snapshotPath, remainingDecoded)
+          : createReadStream(raw.snapshotPath),
+        {
+          maxBytes: remainingDecoded,
+          maxLineBytes: lim.maxLineBytes,
+          maxRecords: lim.maxRecords,
+          selfContained: true
+        }
+      ));
   } catch (e) {
-    if (
-      (e as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE" ||
-      String(e).includes("decoded byte limit exceeded")
-    )
+    if (String(e).includes("decoded byte limit exceeded"))
       fail(
         "cap",
         `lineage decoded limit: actual at least ${lim.maxDecodedBytes + 1} bytes exceeds allowed ${lim.maxDecodedBytes} bytes`
       );
-    fail("decode", `unable to decode ${path}: ${String(e)}`);
+    if (encoding === "jsonl.zst" && !(e instanceof CodexImportError))
+      fail("decode", `unable to decode ${path}: ${String(e)}`);
+    throw e;
   }
-  checkBytes("lineage decoded limit", used.decoded + decoded.length, lim.maxDecodedBytes);
-  used.raw += raw.length;
-  used.decoded += decoded.length;
-  return { raw, decoded, encoding };
+  if (parsed.firstBlankWithWhitespace !== undefined)
+    fail("invalid-json", `invalid JSON at line ${parsed.firstBlankWithWhitespace}`);
+  checkBytes("lineage decoded limit", used.decoded + parsed.byteLength, lim.maxDecodedBytes);
+  used.raw += raw.bytes;
+  used.decoded += parsed.byteLength;
+  return { raw, parsed, encoding };
 }
 async function assertRegular(path: string): Promise<void> {
   const s = await lstat(path);
@@ -277,10 +273,26 @@ async function scan(root: string, lim: CodexLineageLimits): Promise<string[]> {
   }
   return out;
 }
-async function loadMeta(path: string, lim: CodexLineageLimits, used: ByteUsage) {
+async function loadMeta(
+  path: string,
+  lim: CodexLineageLimits,
+  used: ByteUsage,
+  snapshotPath: string,
+  captured?: CapturedRollout
+) {
   await assertRegular(path);
-  const o = await readObject(path, lim, used);
-  const records = parseLines(o.decoded, 0, lim);
+  const o = await readObject(path, lim, used, snapshotPath, captured);
+  const records: CodexLineageRecord[] = o.parsed.records.map(({ value, line, byteStart, byteEnd }) => {
+    const ordinal = numberField(value, "ordinal", "rollout_ordinal");
+    return {
+      envelope: value,
+      objectIndex: 0,
+      line,
+      byteStart,
+      byteEnd,
+      ...(ordinal === undefined ? {} : { ordinal })
+    };
+  });
   const first = records[0]?.envelope;
   if (!first || !metadata(first)) fail("invalid-meta", `missing session_meta: ${path}`);
   const threadId = metaId(first);
@@ -304,13 +316,15 @@ function cut(base: Record<string, unknown>, path: string): { id: string; ordinal
   return { id: idValue as string, ordinal: ordinalValue as number, bytes: bytesValue as number };
 }
 
-export async function resolveCodexLineage(input: CodexLineageInput): Promise<CodexLineageSnapshot> {
-  const lim = limits({
+function inputLimits(input: CodexLineageInput) {
+  return limits({
     ...input.limits,
     ...(input.maxBytes === undefined
       ? {}
       : { maxCompressedBytes: input.maxBytes, maxDecodedBytes: input.maxBytes })
   });
+}
+async function lineagePaths(input: CodexLineageInput, lim: CodexLineageLimits) {
   if (
     !isAbsolute(input.sourcePath) ||
     input.sourcePath.includes("\0") ||
@@ -340,6 +354,61 @@ export async function resolveCodexLineage(input: CodexLineageInput): Promise<Cod
     if (byId.has(id) && byId.get(id) !== p) fail("ambiguous", `duplicate rollout ID ${id}`);
     byId.set(id, p);
   }
+  return { source, root, byId };
+}
+
+function lineageRevision(
+  objects: Array<Pick<CodexLineageObject, "rolloutId" | "sha256" | "includedByteEnd" | "includedOrdinalEnd">>
+) {
+  return createHash("sha256")
+    .update(
+      objects
+        .map((o) => `${o.rolloutId}:${o.sha256}:${o.includedByteEnd}:${o.includedOrdinalEnd ?? ""}`)
+        .join("\n")
+    )
+    .digest("hex");
+}
+
+export async function verifyCodexLineage(
+  input: CodexLineageInput,
+  objects: Array<
+    Pick<
+      CodexLineageObject,
+      "rolloutId" | "sha256" | "includedByteEnd" | "includedOrdinalEnd" | "decodedBytes"
+    >
+  >,
+  revision: string
+): Promise<void> {
+  const lim = inputLimits(input);
+  const { source, byId } = await lineagePaths(input, lim);
+  if (
+    objects.at(-1)?.rolloutId !== idFromPath(source) ||
+    lineageRevision(objects) !== revision ||
+    new Set(objects.map((object) => object.rolloutId)).size !== objects.length
+  )
+    fail("changed-source", "Source lineage changed since preview; preview again");
+  if (objects.length > lim.maxDepth) fail("cap", "lineage depth exceeded");
+  let rawBytes = 0;
+  let decodedBytes = 0;
+  for (const object of objects) {
+    const path = byId.get(object.rolloutId) ?? fail("missing", `missing source rollout ${object.rolloutId}`);
+    const fingerprint = await fingerprintExplicitFile(path, { kind: "file", path }, lim.maxCompressedBytes);
+    if (fingerprint.sha256 !== object.sha256)
+      fail("changed-source", "Source lineage changed since preview; preview again");
+    rawBytes += fingerprint.bytes;
+    decodedBytes += object.decodedBytes;
+    checkBytes("lineage raw limit", rawBytes, lim.maxRawBytes);
+    checkBytes("lineage decoded limit", decodedBytes, lim.maxDecodedBytes);
+  }
+}
+
+export async function acquireCodexLineageOnDisk(
+  input: CodexLineageInput,
+  directory: string,
+  captured?: CapturedRollout
+): Promise<CodexDiskLineage> {
+  const lim = inputLimits(input);
+  const { source, root, byId } = await lineagePaths(input, lim);
   const chain: Array<{
     path: string;
     loaded: Awaited<ReturnType<typeof loadMeta>>;
@@ -353,10 +422,17 @@ export async function resolveCodexLineage(input: CodexLineageInput): Promise<Cod
     if (chain.length >= lim.maxDepth) fail("cap", "lineage depth exceeded");
     if (seen.has(idFromPath(path))) fail("cycle", "history lineage cycle");
     seen.add(idFromPath(path));
-    const loaded = await loadMeta(path, lim, used);
+    const loaded = await loadMeta(
+      path,
+      lim,
+      used,
+      join(directory, `lineage-${chain.length}.raw`),
+      path === source ? captured : undefined
+    );
     if (path === source && input.expectedThreadId && loaded.threadId !== input.expectedThreadId)
       fail("owner", "rollout owner does not match expected thread");
-    if (childCut && childCut.bytes > loaded.decoded.length) fail("invalid-cut", "byte cutoff exceeds source");
+    if (childCut && childCut.bytes > loaded.parsed.byteLength)
+      fail("invalid-cut", "byte cutoff exceeds source");
     chain.unshift({ path, loaded, end: childCut });
     const base = historyBase(loaded.first);
     const firstOrdinal = loaded.records[0]?.ordinal;
@@ -373,15 +449,14 @@ export async function resolveCodexLineage(input: CodexLineageInput): Promise<Cod
     path = byId.get(c.id) ?? fail("missing", `missing source rollout ${c.id}`);
     childCut = { ordinal: c.ordinal, bytes: c.bytes };
   }
-  const objects: CodexLineageObject[] = [];
+  const objects: CapturedLineageObject[] = [];
   const records: CodexLineageRecord[] = [];
-  let allDecoded = 0;
   for (let i = 0; i < chain.length; i++) {
     const item = chain[i]!;
     const cutoff = item.end;
-    const decoded = item.loaded.decoded;
-    const endByte = cutoff?.bytes ?? decoded.length;
-    if (endByte > decoded.length) fail("invalid-cut", "byte cutoff exceeds decoded bytes");
+    const decodedBytes = item.loaded.parsed.byteLength;
+    const endByte = cutoff?.bytes ?? decodedBytes;
+    if (endByte > decodedBytes) fail("invalid-cut", "byte cutoff exceeds decoded bytes");
     if (cutoff && !item.loaded.records.some((record) => record.byteEnd === endByte))
       fail("invalid-cut", "byte cutoff must be an exact committed record boundary");
     const selected = item.loaded.records.filter((record) => record.byteEnd <= endByte);
@@ -398,37 +473,55 @@ export async function resolveCodexLineage(input: CodexLineageInput): Promise<Cod
     const maxByte = selected.length ? selected[selected.length - 1].byteEnd : 0;
     objects.push({
       path: item.path,
-      raw: item.loaded.raw,
-      sha256: createHash("sha256").update(item.loaded.raw).digest("hex"),
+      snapshotPath: item.loaded.raw.snapshotPath,
+      rawBytes: item.loaded.raw.bytes,
+      sha256: item.loaded.raw.sha256,
       encoding: item.loaded.encoding,
-      decodedBytes: decoded.length,
+      decodedBytes,
       rolloutId: item.loaded.rolloutId,
       threadId: item.loaded.threadId!,
       includedByteEnd: maxByte,
       ...(cutoff ? { includedOrdinalEnd: cutoff.ordinal } : {})
     });
     for (const r of selected) records.push({ ...r, objectIndex: i });
-    allDecoded += decoded.length;
-    const current = await snapshotExplicitFile(
+    if (records.length > lim.maxRecords) fail("cap", "record limit exceeded");
+    const current = await fingerprintExplicitFile(
       item.path,
       { kind: "file", path: item.path },
-      item.loaded.raw.length
+      lim.maxCompressedBytes
     );
-    if (!current.equals(item.loaded.raw))
+    if (current.sha256 !== item.loaded.raw.sha256)
       fail("changed-source", `source changed during lineage acquisition: ${item.path}`);
   }
   const selectedLoaded = chain[chain.length - 1]!.loaded;
-  const revision = createHash("sha256")
-    .update(
-      objects
-        .map((o) => `${o.rolloutId}:${o.sha256}:${o.includedByteEnd}:${o.includedOrdinalEnd ?? ""}`)
-        .join("\n")
-    )
-    .digest("hex");
-  const flattened = Buffer.from(
-    records.map((r) => JSON.stringify(r.envelope)).join("\n") + (records.length ? "\n" : ""),
-    "utf8"
-  );
+  const revision = lineageRevision(objects);
+  const snapshotPath = join(directory, "flattened.jsonl");
+  const hash = createHash("sha256");
+  const flattened: CodexSourceSnapshot["records"] = [];
+  let byteLength = 0;
+  const output = await open(snapshotPath, "wx", 0o600);
+  try {
+    for (const [index, record] of records.entries()) {
+      const line = JSON.stringify(record.envelope) + "\n";
+      const lineBytes = Buffer.byteLength(line);
+      const end = byteLength + lineBytes;
+      checkBytes("flattened record limit", lineBytes - 1, lim.maxLineBytes);
+      checkBytes("flattened snapshot limit", end, lim.maxDecodedBytes);
+      flattened.push({
+        id: `line:${index + 1}`,
+        line: index + 1,
+        byteStart: byteLength,
+        byteEnd: end,
+        value: record.envelope
+      });
+      hash.update(line);
+      await output.writeFile(line);
+      byteLength = end;
+    }
+    await output.sync();
+  } finally {
+    await output.close();
+  }
   const lineageObjects = objects.map(({ rolloutId, threadId, includedByteEnd, includedOrdinalEnd }) => ({
     rolloutId,
     threadId,
@@ -436,11 +529,17 @@ export async function resolveCodexLineage(input: CodexLineageInput): Promise<Cod
     ...(includedOrdinalEnd === undefined ? {} : { includedOrdinalEnd })
   }));
   return {
-    raw: flattened,
-    selectedRaw: selectedLoaded.raw,
-    selectedPath: source,
-    threadId: selectedLoaded.threadId!,
-    rolloutId: selectedLoaded.rolloutId!,
+    snapshotPath,
+    parsed: {
+      schemaVersion: 1,
+      adapterVersion: "codex-legacy-strict-v1",
+      sha256: hash.digest("hex"),
+      byteLength,
+      committedBytes: byteLength,
+      omittedTailBytes: 0,
+      selfContained: true,
+      records: flattened
+    },
     records,
     objects,
     lineage: {
@@ -453,10 +552,32 @@ export async function resolveCodexLineage(input: CodexLineageInput): Promise<Cod
   };
 }
 
-/** Compatibility name used by import service integration. */
+/** Materialized compatibility API for consumers that explicitly request snapshot bytes. */
 export async function acquireCodexLineage(input: CodexLineageInput): Promise<CodexLineageSnapshot> {
-  return resolveCodexLineage(input);
+  const directory = await mkdtemp(join(tmpdir(), "codex-lineage-"));
+  try {
+    const disk = await acquireCodexLineageOnDisk(input, directory);
+    const objects: CodexLineageObject[] = [];
+    for (const { snapshotPath, rawBytes: _rawBytes, ...object } of disk.objects) {
+      objects.push({ ...object, raw: await readFile(snapshotPath) });
+    }
+    return {
+      raw: await readFile(disk.snapshotPath),
+      selectedRaw: objects.at(-1)!.raw,
+      selectedPath: resolve(input.sourcePath),
+      threadId: disk.lineage.selectedThreadId,
+      rolloutId: disk.lineage.selectedRolloutId,
+      records: disk.records,
+      objects,
+      lineage: disk.lineage,
+      revision: disk.revision
+    };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
+
+export const resolveCodexLineage = acquireCodexLineage;
 
 export function decodeCodexRollout(
   raw: Uint8Array,

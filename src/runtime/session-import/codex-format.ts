@@ -26,17 +26,18 @@ export interface CodexSourceRecord {
   line: number;
   byteStart: number;
   byteEnd: number;
-  raw: string;
+  raw?: string;
   value: CodexObject;
 }
 export interface CodexSourceSnapshot {
   schemaVersion: 1;
   adapterVersion: "codex-legacy-strict-v1" | "codex-paginated-alpha0.167.0-v1";
   sha256: string;
-  raw: string;
+  raw?: string;
   byteLength: number;
   committedBytes: number;
   omittedTailBytes: number;
+  firstBlankWithWhitespace?: number;
   selfContained: boolean;
   records: CodexSourceRecord[];
 }
@@ -131,7 +132,8 @@ function checkDepth(raw: string, maximum: number, line: number): void {
   let depth = 0;
   let quoted = false;
   let escaped = false;
-  for (const character of raw) {
+  for (let index = 0; index < raw.length; index++) {
+    const character = raw[index];
     if (quoted) {
       if (escaped) escaped = false;
       else if (character === "\\") escaped = true;
@@ -141,6 +143,13 @@ function checkDepth(raw: string, maximum: number, line: number): void {
       if (++depth > maximum) fail("depth-limit", `Line ${line} exceeds nesting limit`);
     } else if (character === "]" || character === "}") depth--;
   }
+}
+function parseRecord(line: string, lineNumber: number, maxDepth: number): CodexObject {
+  checkDepth(line, maxDepth, lineNumber);
+  const value: unknown = JSON.parse(line, safeJsonNumber);
+  if (!isCodexObject(value) || typeof value.type !== "string")
+    fail("invalid-record", `Missing record type at line ${lineNumber}`);
+  return value;
 }
 /** Parses only supplied snapshot bytes. No paths, URLs, source configuration or auth are read. */
 export function parseCodexSnapshot(
@@ -176,10 +185,9 @@ export function parseCodexSnapshot(
       offset += length;
       continue;
     }
-    checkDepth(line, maxDepth, index + 1);
-    let value: unknown;
+    let value: CodexObject;
     try {
-      value = JSON.parse(line, safeJsonNumber);
+      value = parseRecord(line, index + 1, maxDepth);
     } catch (error) {
       if (error instanceof CodexImportError) throw error;
       if (!hasNewline && options.allowIncompleteTail) {
@@ -188,8 +196,6 @@ export function parseCodexSnapshot(
       }
       fail("invalid-jsonl", `Invalid JSON at line ${index + 1}`);
     }
-    if (!isCodexObject(value) || typeof value.type !== "string")
-      fail("invalid-record", `Missing record type at line ${index + 1}`);
     if (records.length >= maxRecords) fail("record-limit", "Snapshot exceeds record count limit");
     records.push({
       id: `line:${index + 1}`,
@@ -209,6 +215,89 @@ export function parseCodexSnapshot(
     byteLength: bytes.byteLength,
     committedBytes: bytes.byteLength - omittedTailBytes,
     omittedTailBytes,
+    selfContained: options.selfContained === true,
+    records
+  };
+}
+
+/** Streaming source parser. Raw bytes stay in the caller's immutable file snapshot. */
+export async function parseCodexChunks(
+  chunks: AsyncIterable<Uint8Array>,
+  options: CodexParseOptions = {}
+): Promise<CodexSourceSnapshot> {
+  const maxBytes = positiveLimit(options.maxBytes, 64 * 1024 * 1024);
+  const maxLineBytes = positiveLimit(options.maxLineBytes, 16 * 1024 * 1024);
+  const maxRecords = positiveLimit(options.maxRecords, 100_000);
+  const maxDepth = positiveLimit(options.maxDepth, 64);
+  const hash = createHash("sha256");
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const records: CodexSourceRecord[] = [];
+  let fragments: Buffer[] = [];
+  let lineBytes = 0;
+  let byteLength = 0;
+  let offset = 0;
+  let lineNumber = 1;
+  let omittedTailBytes = 0;
+  let firstBlankWithWhitespace: number | undefined;
+  function append(chunk: Buffer) {
+    lineBytes += chunk.length;
+    if (lineBytes > maxLineBytes) fail("line-size-limit", `Line ${lineNumber} exceeds byte limit`);
+    if (chunk.length) fragments.push(chunk);
+  }
+  function finish(hasNewline: boolean) {
+    const bytes = fragments.length === 1 ? fragments[0] : Buffer.concat(fragments, lineBytes);
+    const byteEnd = offset + lineBytes + Number(hasNewline);
+    fragments = [];
+    lineBytes = 0;
+    let line: string;
+    try {
+      line = decoder.decode(bytes);
+    } catch {
+      fail("invalid-utf8", "Snapshot is not valid UTF-8");
+    }
+    if (line && !line.trim()) firstBlankWithWhitespace ??= lineNumber;
+    else if (line) {
+      let value: CodexObject;
+      try {
+        value = parseRecord(line, lineNumber, maxDepth);
+      } catch (error) {
+        if (error instanceof CodexImportError) throw error;
+        if (!hasNewline && options.allowIncompleteTail) {
+          omittedTailBytes = byteEnd - offset;
+          return;
+        }
+        fail("invalid-jsonl", `Invalid JSON at line ${lineNumber}`);
+      }
+      if (records.length >= maxRecords) fail("record-limit", "Snapshot exceeds record count limit");
+      records.push({ id: `line:${lineNumber}`, line: lineNumber, byteStart: offset, byteEnd, value });
+    }
+    offset = byteEnd;
+    lineNumber++;
+  }
+  for await (const value of chunks) {
+    const chunk = Buffer.isBuffer(value)
+      ? value
+      : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    byteLength += chunk.length;
+    if (byteLength > maxBytes) fail("snapshot-size-limit", "Snapshot exceeds byte limit; nothing imported");
+    hash.update(chunk);
+    let start = 0;
+    for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
+      append(chunk.subarray(start, end));
+      finish(true);
+      start = end + 1;
+    }
+    append(chunk.subarray(start));
+  }
+  if (lineBytes) finish(false);
+  return {
+    schemaVersion: 1,
+    adapterVersion: "codex-legacy-strict-v1",
+    sha256: hash.digest("hex"),
+    byteLength,
+    committedBytes: byteLength - omittedTailBytes,
+    omittedTailBytes,
+    firstBlankWithWhitespace,
     selfContained: options.selfContained === true,
     records
   };

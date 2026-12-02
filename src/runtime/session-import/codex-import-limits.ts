@@ -1,0 +1,6 @@
+const MIB = 1024 * 1024;
+
+export const MAX_CODEX_SOURCE_BYTES = 512 * MIB;
+export const MAX_CODEX_LINEAGE_BYTES = 1024 * MIB;
+export const MAX_CODEX_RECORD_BYTES = 64 * MIB;
+export const MAX_CODEX_DERIVED_BYTES = 2 * MAX_CODEX_LINEAGE_BYTES;

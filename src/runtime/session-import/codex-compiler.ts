@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AssistantMessage, Message, TextContent, ImageContent, JsonObject } from "@earendil-works/pi-ai";
 import { projectCodexToolOutput } from "./codex-tool-output.js";
 import {
@@ -544,9 +545,16 @@ export function compileCodexHistory(
     manifest.recordMappings.map((entry) => entry.strategy).filter((value) => value !== "message")
   );
   manifest.strategy = strategies.has("N") ? (strategies.has("T") ? "mixed" : "N") : "T";
-  const encoded = JSON.stringify(messages);
-  manifest.inlineBytes = Buffer.byteLength(encoded);
-  manifest.messagesSha256 = codexHash(encoded);
+  const hash = createHash("sha256").update("[");
+  let inlineBytes = 2 + Math.max(0, messages.length - 1);
+  for (const [index, message] of messages.entries()) {
+    const encoded = JSON.stringify(message);
+    if (index) hash.update(",");
+    hash.update(encoded);
+    inlineBytes += Buffer.byteLength(encoded);
+  }
+  manifest.inlineBytes = inlineBytes;
+  manifest.messagesSha256 = hash.update("]").digest("hex");
   if (options.maxInlineBytes !== undefined && manifest.inlineBytes > options.maxInlineBytes)
     throw new CodexImportError([
       issue(

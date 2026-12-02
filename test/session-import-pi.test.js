@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, mkdtemp, open, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { zstdCompressSync } from "node:zlib";
@@ -74,7 +77,8 @@ async function harness(
   replyFor,
   configOverride = {},
   enableCompaction = false,
-  supportsImages = false
+  supportsImages = false,
+  env = {}
 ) {
   const requests = [];
   const server = createServer(async (request, response) => {
@@ -98,6 +102,7 @@ async function harness(
     model: "import-fixture",
     defaultProject: false,
     supportsImages,
+    env,
     config: { api, mainMaxTokens: 64, ...configOverride }
   });
   await mkdir(join(dashboard.root, "pi"), { recursive: true });
@@ -133,6 +138,101 @@ async function harness(
   }
   return { dashboard, requests, post, settle };
 }
+
+test(
+  "large Codex source imports via discovery, preserves exact bytes and resumes after restart",
+  { timeout: 120000 },
+  async (t) => {
+    const codexHome = await realpath(await mkdtemp(join(tmpdir(), "large-codex-source-")));
+    t.after(() => rm(codexHome, { recursive: true, force: true }));
+    const sessions = join(codexHome, "sessions");
+    await mkdir(sessions);
+    const id = "01938765-4321-7123-8234-123456789abc";
+    const source = join(sessions, `rollout-2026-01-01T00-00-00-${id}.jsonl`);
+    const mib = 1024 * 1024;
+    const bytes = (process.env.COWORK_TEST_CODEX_512_MIB === "1" ? 512 : 48) * mib;
+    const row = (ordinal, type, payload) => JSON.stringify({ ordinal, type, payload }) + "\n";
+    const user = (text) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+    const head = row(0, "session_meta", {
+      id,
+      session_id: id,
+      history_mode: "paginated",
+      title: "Large source fixture",
+      cwd: codexHome
+    });
+    const oldRecords = Math.ceil(bytes / (24 * mib));
+    const checkpoint = row(oldRecords + 1, "compacted", {
+      message: "Read from replacement history",
+      replacement_history: [user("CHECKPOINT_CONTEXT_512")],
+      replacement_history_metadata: [{}]
+    });
+    const tail = row(oldRecords + 2, "response_item", user("AFTER_CHECKPOINT_512"));
+    const file = await open(source, "wx", 0o600);
+    try {
+      await file.writeFile(head);
+      let left = bytes - Buffer.byteLength(head + checkpoint + tail);
+      for (let index = 1; index <= oldRecords; index++) {
+        const target = Math.floor(left / (oldRecords - index + 1));
+        const opening = "SUPERSEDED_SOURCE_512:";
+        const overhead = Buffer.byteLength(row(index, "response_item", user(opening)));
+        await file.writeFile(row(index, "response_item", user(opening + "x".repeat(target - overhead))));
+        left -= target;
+      }
+      await file.writeFile(checkpoint + tail);
+    } finally {
+      await file.close();
+    }
+    assert.equal((await stat(source)).size, bytes);
+    const f = await harness(t, "openai-responses", undefined, {}, false, false, { CODEX_HOME: codexHome });
+    const listing = await (await fetch(f.dashboard.base + "/api/session-import/discover")).json();
+    const selected = listing.sessions.find((session) => session.threadId === id);
+    assert.ok(selected);
+    const preview = await f.post("/api/session-import/preview", {
+      sourceId: selected.sourceId,
+      consent: true
+    });
+    assert.equal(preview.bytes, bytes);
+    assert.equal(preview.status, "supported", JSON.stringify(preview.blockers));
+    const { importId } = await f.post("/api/session-import/prepare", {
+      sourceHandle: preview.sourceHandle,
+      revision: preview.revision,
+      expectedWorkspaceRoot: preview.workspaceRoot,
+      model: "import-fixture",
+      api: "openai-responses",
+      strategy: "T"
+    });
+    const { taskId, state } = await f.post(`/api/session-import/${importId}/commit`, {});
+    assert.equal(state, "committed");
+    assert.equal(f.requests.length, 0);
+    const hashFile = async (path) => {
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(path)) hash.update(chunk);
+      return hash.digest("hex");
+    };
+    const archive = join(f.dashboard.workspaceRoot, taskId, "imports", "codex");
+    const { objects } = JSON.parse(await readFile(join(archive, "lineage.json"), "utf8"));
+    const originalSha256 = await hashFile(source);
+    assert.equal(objects[0].sha256, originalSha256);
+    assert.equal(await hashFile(join(archive, "objects", objects[0].archiveName)), originalSha256);
+    assert.equal(await hashFile(join(archive, "source.jsonl")), originalSha256);
+    await f.dashboard.restart({ newPort: true });
+    const reopened = await (await fetch(f.dashboard.base + "/api/tasks/" + taskId)).json();
+    assert.equal(reopened.task.status, "created");
+    const detail = await (await fetch(f.dashboard.base + `/api/session-import/${importId}/detail`)).json();
+    assert.match(JSON.stringify(detail.records), /CHECKPOINT_CONTEXT_512/);
+    await f.post(`/api/tasks/${taskId}/run`, {
+      prompt: "FIRST_INPUT_AFTER_512_IMPORT",
+      body: "FIRST_INPUT_AFTER_512_IMPORT"
+    });
+    await f.settle(taskId);
+    assert.equal(f.requests.length, 1);
+    const context = JSON.stringify(f.requests[0].body.input);
+    assert.match(context, /CHECKPOINT_CONTEXT_512/);
+    assert.match(context, /AFTER_CHECKPOINT_512/);
+    assert.match(context, /FIRST_INPUT_AFTER_512_IMPORT/);
+    assert.doesNotMatch(context, /SUPERSEDED_SOURCE_512/);
+  }
+);
 
 for (const api of ["openai-completions", "openai-responses"]) {
   for (const strategy of ["auto", "T"]) {

@@ -521,32 +521,56 @@ export function createSessionImportController({
       const heading = document.createElement("summary");
       heading.textContent = `${ui("完整历史记录与工具详情")} (${report.recordCount ?? 0})`;
       history.append(heading);
-      let loaded = false;
-      history.addEventListener("toggle", async () => {
-        if (!history.open || loaded) return;
-        loaded = true;
-        const loading = document.createElement("p");
+      let offset = 0;
+      let started = false;
+      const more = document.createElement("button");
+      more.type = "button";
+      more.textContent = ui("加载更多");
+      more.hidden = true;
+      const loading = document.createElement("p");
+      loading.hidden = true;
+      history.append(loading, more);
+      async function loadRecords() {
+        more.disabled = true;
+        loading.hidden = false;
         loading.textContent = ui("正在读取完整记录");
-        history.append(loading);
         try {
-          const detail = await api(`/api/session-import/${encodeURIComponent(marker)}/detail`);
+          const detail = await api(
+            `/api/session-import/${encodeURIComponent(marker)}/detail${offset ? `?offset=${offset}` : ""}`
+          );
           if (target.dataset.importId !== marker) return;
           const records = Array.isArray(detail.records) ? detail.records : [];
-          loading.remove();
+          loading.hidden = true;
           for (const [index, record] of records.entries()) {
             const card = document.createElement("details");
             const label = document.createElement("summary");
             const kind = record.kind || record.type || record.role || ui("记录");
-            label.textContent = `${record.recordId || record.id || index + 1} · ${kind}${record.raw?.name ? ` · ${record.raw.name}` : ""}${record.raw?.call_id ? ` · ${record.raw.call_id}` : ""}`;
-            const full = document.createElement("pre");
-            full.textContent = JSON.stringify(record, null, 2);
-            card.append(label, full);
-            history.append(card);
+            label.textContent = `${record.recordId || record.id || offset + index + 1} · ${kind}${record.raw?.name ? ` · ${record.raw.name}` : ""}${record.raw?.call_id ? ` · ${record.raw.call_id}` : ""}`;
+            card.append(label);
+            card.addEventListener("toggle", () => {
+              const full = card.querySelector("pre");
+              if (card.open && !full) {
+                const body = document.createElement("pre");
+                body.textContent = JSON.stringify(record, null, 2);
+                card.append(body);
+              } else if (!card.open) full?.remove();
+            });
+            history.insertBefore(card, loading);
           }
+          more.hidden = !Number.isSafeInteger(detail.nextOffset) || detail.nextOffset <= offset;
+          if (!more.hidden) offset = detail.nextOffset;
         } catch (error) {
           loading.textContent = error.message;
-          loaded = false;
+          more.hidden = false;
+        } finally {
+          more.disabled = false;
         }
+      }
+      more.addEventListener("click", loadRecords);
+      history.addEventListener("toggle", () => {
+        if (!history.open || started) return;
+        started = true;
+        void loadRecords();
       });
       target.append(history);
     } catch (error) {

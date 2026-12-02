@@ -1,9 +1,10 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { Message } from "@earendil-works/pi-ai";
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import { stableImportJson, importHash } from "../../storage/session-import-store.js";
+import { stableImportArrayHash } from "../../storage/session-import-store.js";
 
 export interface ColdPiSession {
   sessionFile: string;
@@ -54,11 +55,13 @@ export async function writeColdPiSession(input: {
   const cold = SessionManager.open(sessionFile, dirname(sessionFile));
   const expected = manager.buildSessionContext().messages;
   const actual = cold.buildSessionContext().messages;
+  const messagesSha256 = stableImportArrayHash(actual);
+  const entries = cold.getEntries();
   if (
-    stableImportJson(expected) !== stableImportJson(actual) ||
-    stableImportJson(input.messages) !== stableImportJson(actual) ||
+    stableImportArrayHash(expected) !== messagesSha256 ||
+    stableImportArrayHash(input.messages) !== messagesSha256 ||
     manager.getLeafId() !== cold.getLeafId() ||
-    manager.getEntries().length !== cold.getEntries().length
+    manager.getEntries().length !== entries.length
   )
     throw new Error("Native Pi cold-read fidelity validation failed");
   return {
@@ -66,37 +69,65 @@ export async function writeColdPiSession(input: {
     sessionId: cold.getSessionId(),
     leafId: cold.getLeafId(),
     messageCount: actual.length,
-    messagesSha256: importHash(stableImportJson(actual)),
-    entryCount: cold.getEntries().length,
-    entriesSha256: importHash(stableImportJson(cold.getEntries()))
+    messagesSha256,
+    entryCount: entries.length,
+    entriesSha256: stableImportArrayHash(entries)
   };
+}
+
+async function validateSessionJsonl(sessionFile: string): Promise<void> {
+  const fragments: string[] = [];
+  let previousRecord: string | undefined;
+  let hasNewline = false;
+  let trailingBlank = false;
+  for await (const chunk of createReadStream(sessionFile, { encoding: "utf8" })) {
+    const parts = (chunk as string).split("\n");
+    const tail = parts.pop()!;
+    for (const part of parts) {
+      hasNewline = true;
+      fragments.push(part);
+      const record = fragments.join("");
+      fragments.length = 0;
+      if (!record.trim()) {
+        trailingBlank = true;
+        continue;
+      }
+      if (trailingBlank) throw new SyntaxError("Blank record in native Pi session");
+      if (previousRecord !== undefined) JSON.parse(previousRecord);
+      previousRecord = record;
+    }
+    if (tail) fragments.push(tail);
+  }
+  if (!hasNewline || fragments.length) throw new Error("Incomplete native Pi session");
+  // Keep the existing trimEnd semantics for the final record and trailing whitespace.
+  JSON.parse(previousRecord?.trimEnd() ?? "");
 }
 
 export async function validateColdPiSession(
   sessionFile: string,
   expected: ColdPiSession,
   options: { allowAppend?: boolean } = {}
-): Promise<void> {
+): Promise<SessionManager> {
   // Parse every serialized record before Pi's tolerant loader can discard a damaged tail.
-  const raw = await readFile(sessionFile, "utf8");
-  if (!raw.endsWith("\n")) throw new Error("Incomplete native Pi session");
-  for (const line of raw.trimEnd().split("\n")) JSON.parse(line);
+  await validateSessionJsonl(sessionFile);
   const cold = SessionManager.open(sessionFile, dirname(sessionFile));
-  const messages = cold.buildSessionContext().messages;
   if (options.allowAppend) {
+    const entries = cold.getEntries();
     if (
       cold.getSessionId() !== expected.sessionId ||
-      cold.getEntries().length < expected.entryCount ||
-      importHash(stableImportJson(cold.getEntries().slice(0, expected.entryCount))) !== expected.entriesSha256
+      entries.length < expected.entryCount ||
+      stableImportArrayHash(entries.slice(0, expected.entryCount)) !== expected.entriesSha256
     )
       throw new Error("Native Pi imported prefix changed after validation");
-    return;
+    return cold;
   }
+  const messages = cold.buildSessionContext().messages;
   if (
     cold.getSessionId() !== expected.sessionId ||
     cold.getLeafId() !== expected.leafId ||
     messages.length !== expected.messageCount ||
-    importHash(stableImportJson(messages)) !== expected.messagesSha256
+    stableImportArrayHash(messages) !== expected.messagesSha256
   )
     throw new Error("Native Pi session changed after validation");
+  return cold;
 }
