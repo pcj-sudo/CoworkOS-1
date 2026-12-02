@@ -9,7 +9,7 @@ Collaborators sync through the `release/collab-preview-1` branch of [pcj-sudo/Co
 Use Node >=22.19.0 and npm. macOS desktop builds also need Xcode Command Line Tools and a Swift compiler compatible with the selected macOS SDK; the verified build ran on an Apple Silicon Mac. Desktop builds and runtime on other platforms were not verified for this delivery.
 
 ```sh
-gh repo clone pcj-sudo/CoworkOS-1 CoworkOS-1 -- --branch release/collab-preview-1 --single-branch --depth 1
+gh repo clone pcj-sudo/CoworkOS-1 CoworkOS-1 --no-upstream -- --branch release/collab-preview-1 --single-branch --depth 1
 cd CoworkOS-1
 git rev-parse HEAD
 npm ci

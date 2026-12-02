@@ -9,7 +9,7 @@
 需要 Node >=22.19.0 和 npm。macOS 桌面构建另需 Xcode Command Line Tools，以及彼此兼容的 Swift 编译器和 macOS SDK；本次验证环境为 Apple Silicon Mac。其他平台的桌面构建与运行未在本次交付中验证。
 
 ```sh
-gh repo clone pcj-sudo/CoworkOS-1 CoworkOS-1 -- --branch release/collab-preview-1 --single-branch --depth 1
+gh repo clone pcj-sudo/CoworkOS-1 CoworkOS-1 --no-upstream -- --branch release/collab-preview-1 --single-branch --depth 1
 cd CoworkOS-1
 git rev-parse HEAD
 npm ci
